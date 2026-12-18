@@ -1,3 +1,7 @@
+// Tests of Unlock, which decrypts a whole vault, on synthetic vaults:
+// internal/testvault encrypts made-up items as Bitwarden clients do, with known
+// keys, so the result can be compared to the plaintext.
+
 package bwcrypto_test
 
 import (
@@ -21,7 +25,7 @@ type ids struct{ folder, org, coll, login, card, passport, future, orgNote, tras
 
 // sampleVault has one item of each kind of key handling.
 func sampleVault() (*testvault.Vault, ids) {
-	v := testvault.New(" Test@Example.com", password) // unnormalized on purpose
+	v := testvault.NewAccount(" Test@Example.com", password) // unnormalized on purpose
 	var id ids
 	id.folder = v.AddFolder("Work/Servers")
 	id.org = v.AddOrganization("Family")
@@ -258,7 +262,7 @@ func TestUnlockIsolatesFailures(t *testing.T) {
 // Items whose content the server left out must fail rather than come out
 // empty: a KeePass mirror would otherwise replace them with blank entries.
 func TestUnlockRejectsIncompleteItems(t *testing.T) {
-	v := testvault.New("me@example.com", "pw")
+	v := testvault.New()
 	sealedID := v.AddItem(testvault.Item{Type: vault.Login, Name: "x", Plain: map[string]any{
 		"name": nil, "data": `{"format_version":1,"wrapped_cek":"2.x","envelope":"y"}`}})
 	partialID := v.AddItem(testvault.Item{Type: vault.Login, Name: "y", Plain: map[string]any{

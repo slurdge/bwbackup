@@ -1,3 +1,7 @@
+// Tests of the sync command from an archive into a KeePass file. The archives
+// are synthetic (see verify_test.go); the KeePass files are real ones in a
+// temporary directory, reopened to check what was written.
+
 package cmd
 
 import (
@@ -17,25 +21,27 @@ import (
 	kp "github.com/tobischo/gokeepasslib/v3"
 )
 
-func syncArchive(t *testing.T) (*source, *testvault.Vault) {
+// reuseMaster answers the KeePass password prompt with nothing: the file
+// gets the Bitwarden master password.
+func reuseMaster(bool) (string, error) { return "", nil }
+
+// syncArchive is an archive with a folder, a login with an attachment and a
+// trashed note.
+func syncArchive(t *testing.T) *source {
 	t.Helper()
-	v := testvault.New("me@example.com", "master")
+	v := testvault.New()
 	folder := v.AddFolder("Work")
 	v.AddItem(testvault.Item{Type: vault.Login, Name: "Site", FolderID: folder, Content: map[string]any{
 		"login": map[string]any{"username": "me", "password": "pw", "uris": []any{map[string]any{"uri": "https://site.example", "match": nil}}},
 	}, Attachments: []testvault.Attachment{{FileName: "recovery.txt", Content: []byte("codes")}}})
 	v.AddItem(testvault.Item{Type: vault.SecureNote, Name: "Old", Trashed: true})
-	return openArchive(t, v), v
+	return openArchive(t, v)
 }
 
 // openArchive writes v as an archive and opens it, until the test ends.
 func openArchive(t *testing.T, v *testvault.Vault) *source {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "a"+".bwbak.zip")
-	if err := v.WriteArchive(path); err != nil {
-		t.Fatal(err)
-	}
-	src, err := archiveSource(path, func(email string) (string, error) {
+	src, err := archiveSource(writeArchive(t, v), func(email string) (string, error) {
 		if email != v.Email {
 			t.Errorf("asked for the password of %q", email)
 		}
@@ -48,33 +54,44 @@ func openArchive(t *testing.T, v *testvault.Vault) *source {
 	return src
 }
 
-// checkFiles checks that the entries in the KeePass file hold the content of
-// every attachment of src, and returns how many there are.
+// syncOnce syncs src into a new KeePass file, which reuses the master
+// password, and returns its path.
+func syncOnce(t *testing.T, src *source) string {
+	t.Helper()
+	kdbx := filepath.Join(t.TempDir(), "v.kdbx")
+	if err := mirrorInto(kdbx, src, syncOptions{}, reuseMaster, &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	return kdbx
+}
+
+// entries returns the entries of g and of every group under it.
+func entries(g *kp.Group) []kp.Entry {
+	out := slices.Clone(g.Entries)
+	for i := range g.Groups {
+		out = append(out, entries(&g.Groups[i])...)
+	}
+	return out
+}
+
+// checkFiles checks that the entry of every item of src holds exactly the
+// item's attachments, and returns how many attachments there are.
 func checkFiles(t *testing.T, kdbx, password string, src *source) int {
 	t.Helper()
 	db, err := keepass.Open(kdbx, password)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string][]string{} // item ID → contents, sorted
-	var walk func(g *kp.Group)
-	walk = func(g *kp.Group) {
-		for _, e := range g.Entries {
-			for _, d := range e.CustomData {
-				if d.Key != "bwbackup.id" {
-					continue
-				}
+	got := map[string][]string{} // item ID → contents of the entry's files
+	for _, e := range entries(&db.Content.Root.Groups[0]) {
+		for _, d := range e.CustomData {
+			if d.Key == "bwbackup.id" {
 				for _, b := range e.Binaries {
 					got[d.Value] = append(got[d.Value], string(db.FindBinary(b.Value.ID).Content))
 				}
-				slices.Sort(got[d.Value])
 			}
 		}
-		for i := range g.Groups {
-			walk(&g.Groups[i])
-		}
 	}
-	walk(&db.Content.Root.Groups[0])
 	n := 0
 	for _, it := range src.snap.Items {
 		var want []string
@@ -84,9 +101,10 @@ func checkFiles(t *testing.T, kdbx, password string, src *source) int {
 				t.Fatalf("attachment %s/%s: %v", it.ID, a.ID, err)
 			}
 			want = append(want, string(data))
-			n++
 		}
+		n += len(want)
 		slices.Sort(want)
+		slices.Sort(got[it.ID])
 		if !slices.Equal(got[it.ID], want) {
 			t.Errorf("item %s: the entry holds %d file(s) that differ from its %d attachment(s)", it.ID, len(got[it.ID]), len(want))
 		}
@@ -95,46 +113,52 @@ func checkFiles(t *testing.T, kdbx, password string, src *source) int {
 }
 
 func TestSyncFromArchive(t *testing.T) {
-	src, _ := syncArchive(t)
+	src := syncArchive(t)
 	kdbx := filepath.Join(t.TempDir(), "v.kdbx")
-	reuse := func(bool) (string, error) { return "", nil }
-
 	var out strings.Builder
-	if err := mirrorInto(kdbx, src, syncOptions{}, reuse, &out); err != nil {
+	if err := mirrorInto(kdbx, src, syncOptions{}, reuseMaster, &out); err != nil {
 		t.Fatal(err)
 	}
 	want := "KeePass file written: " + kdbx + "\n  2 created, 0 updated, 0 moved, 0 recycled, 0 unchanged\n"
 	if out.String() != want {
 		t.Errorf("output:\n%s\nwant:\n%s", out.String(), want)
 	}
-	db, err := keepass.Open(kdbx, "master") // the master password, reused
+	db, err := keepass.Open(kdbx, testvault.Password)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if name := db.Content.Root.Groups[0].Groups[0].Name; name != "Work" { // at the top level
 		t.Errorf("first group is %q", name)
 	}
-	if n := checkFiles(t, kdbx, "master", src); n != 1 {
+	if n := checkFiles(t, kdbx, testvault.Password, src); n != 1 {
 		t.Errorf("%d attachment(s)", n)
 	}
+}
 
+func TestSyncUnchangedLeavesFile(t *testing.T) {
+	src := syncArchive(t)
+	kdbx := syncOnce(t, src)
 	before, _ := os.ReadFile(kdbx)
-	out.Reset()
-	if err := mirrorInto(kdbx, src, syncOptions{}, reuse, &out); err != nil {
+	var out strings.Builder
+	if err := mirrorInto(kdbx, src, syncOptions{}, reuseMaster, &out); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := os.ReadFile(kdbx); !bytes.Equal(before, after) || !strings.HasPrefix(out.String(), "KeePass file already up to date") {
 		t.Errorf("a run without changes rewrote the file:\n%s", out.String())
 	}
+}
 
+func TestSyncWrongKeePassPassword(t *testing.T) {
+	src := syncArchive(t)
+	kdbx := syncOnce(t, src)
 	wrong := func(bool) (string, error) { return "wrong", nil }
-	if err := mirrorInto(kdbx, src, syncOptions{}, wrong, &out); err == nil {
+	if err := mirrorInto(kdbx, src, syncOptions{}, wrong, &strings.Builder{}); err == nil {
 		t.Error("a wrong KeePass password was accepted")
 	}
 }
 
 func TestSyncOwnPassword(t *testing.T) {
-	src, _ := syncArchive(t)
+	src := syncArchive(t)
 	kdbx := filepath.Join(t.TempDir(), "v.kdbx")
 	var asked []bool
 	own := func(newFile bool) (string, error) { asked = append(asked, newFile); return "other", nil }
@@ -156,7 +180,7 @@ func TestSyncOwnPassword(t *testing.T) {
 }
 
 func TestSyncDefaultFile(t *testing.T) {
-	src, _ := syncArchive(t)
+	src := syncArchive(t)
 	if got := filepath.Base(src.kdbx); got != "a.kdbx" {
 		t.Errorf("default file of a.bwbak.zip: %q", src.kdbx)
 	}
@@ -172,7 +196,7 @@ func TestSyncDefaultFile(t *testing.T) {
 }
 
 func TestSyncDryRun(t *testing.T) {
-	src, _ := syncArchive(t)
+	src := syncArchive(t)
 	kdbx := filepath.Join(t.TempDir(), "v.kdbx")
 	never := func(bool) (string, error) { return "", errors.New("no password needed for a dry run") }
 	var out strings.Builder
@@ -191,11 +215,11 @@ func TestSyncDryRun(t *testing.T) {
 }
 
 func TestSyncReportsFailures(t *testing.T) {
-	v := testvault.New("me@example.com", "master")
+	v := testvault.New()
 	v.Tamper(v.AddItem(testvault.Item{Type: vault.SecureNote, Name: "Bad"}))
 	src := openArchive(t, v)
 	var out strings.Builder
-	err := mirrorInto(filepath.Join(t.TempDir(), "v.kdbx"), src, syncOptions{}, func(bool) (string, error) { return "", nil }, &out)
+	err := mirrorInto(filepath.Join(t.TempDir(), "v.kdbx"), src, syncOptions{}, reuseMaster, &out)
 	var e *exitError
 	if !errors.As(err, &e) || e.code != exitPartial || !strings.Contains(out.String(), "1 skipped") {
 		t.Errorf("err = %v, output:\n%s", err, out.String())
@@ -203,27 +227,26 @@ func TestSyncReportsFailures(t *testing.T) {
 }
 
 func TestSyncMissingAttachments(t *testing.T) {
-	reuse := func(bool) (string, error) { return "", nil }
 	// Left out at backup time (--no-attachments): not a failure.
-	v := testvault.New("me@example.com", "master")
+	v := testvault.New()
 	v.AddItem(testvault.Item{Type: vault.SecureNote, Name: "Docs", Attachments: []testvault.Attachment{{FileName: "a", Content: []byte("a"), Skipped: true}}})
 	var out strings.Builder
-	if err := mirrorInto(filepath.Join(t.TempDir(), "v.kdbx"), openArchive(t, v), syncOptions{}, reuse, &out); err != nil {
+	if err := mirrorInto(filepath.Join(t.TempDir(), "v.kdbx"), openArchive(t, v), syncOptions{}, reuseMaster, &out); err != nil {
 		t.Errorf("err = %v", err)
 	}
 
 	// Failed to download at backup time: a failure, the rest is written.
-	v = testvault.New("me@example.com", "master")
+	v = testvault.New()
 	v.AddItem(testvault.Item{Type: vault.SecureNote, Name: "Docs", Attachments: []testvault.Attachment{
 		{FileName: "a", Content: []byte("a"), NotDownloaded: true}, {FileName: "b", Content: []byte("b")},
 	}})
 	kdbx := filepath.Join(t.TempDir(), "v.kdbx")
-	err := mirrorInto(kdbx, openArchive(t, v), syncOptions{}, reuse, &out)
+	err := mirrorInto(kdbx, openArchive(t, v), syncOptions{}, reuseMaster, &out)
 	var e *exitError
 	if !errors.As(err, &e) || e.code != exitPartial || !strings.Contains(err.Error(), "1 item(s)") {
 		t.Errorf("err = %v", err)
 	}
-	if db, err := keepass.Open(kdbx, "master"); err != nil || len(db.Content.Root.Groups[0].Entries[0].Binaries) != 1 {
+	if db, err := keepass.Open(kdbx, testvault.Password); err != nil || len(db.Content.Root.Groups[0].Entries[0].Binaries) != 1 {
 		t.Errorf("the entry lacks the attachment that was backed up (err %v)", err)
 	}
 }

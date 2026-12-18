@@ -1,3 +1,6 @@
+// Tests of server names (--server), of the server's error messages, and of
+// the file that keeps this machine's device identifier.
+
 package bwclient
 
 import (

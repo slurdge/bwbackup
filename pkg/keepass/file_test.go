@@ -1,3 +1,6 @@
+// Tests of KeePass files on disk: saving and reopening, refusing KDBX 3 files
+// and key derivations this version cannot compute, and key derivation costs.
+
 package keepass
 
 import (

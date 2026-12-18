@@ -1,3 +1,7 @@
+// Tests of the verify command on synthetic archives: internal/testvault
+// encrypts made-up items as Bitwarden clients do and writes them as a backup
+// would, so neither a real vault nor a server is needed.
+
 package cmd
 
 import (
@@ -12,11 +16,9 @@ import (
 	"github.com/slurdge/bwbackup/pkg/vault"
 )
 
-const testPassword = "12345678"
-
 func writeArchive(t *testing.T, v *testvault.Vault) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "me"+bwarchive.Extension)
+	path := filepath.Join(t.TempDir(), "a"+bwarchive.Extension)
 	if err := v.WriteArchive(path); err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +29,7 @@ func runVerify(t *testing.T, path, password string) (string, error) {
 	t.Helper()
 	var out strings.Builder
 	err := verifyFile(path, &out, func(email string) (string, error) {
-		if email != "me@example.com" {
+		if email != testvault.Email {
 			t.Errorf("password asked for %q", email)
 		}
 		return password, nil
@@ -36,7 +38,7 @@ func runVerify(t *testing.T, path, password string) (string, error) {
 }
 
 func TestVerifyClean(t *testing.T) {
-	v := testvault.New("me@example.com", testPassword)
+	v := testvault.New()
 	org := v.AddOrganization("Family")
 	v.AddCollection(org, "Shared")
 	v.AddFolder("Work")
@@ -45,12 +47,12 @@ func TestVerifyClean(t *testing.T) {
 	v.AddItem(testvault.Item{Type: vault.Passport, Name: "P", OrganizationID: org, ItemKey: true,
 		Attachments: []testvault.Attachment{{FileName: "scan.pdf", Content: []byte("pdf")}}})
 
-	out, err := runVerify(t, writeArchive(t, v), testPassword)
+	out, err := runVerify(t, writeArchive(t, v), v.Password)
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"Backup of      me@example.com on test.invalid, 2026-12-18 14:20:14 UTC\n",
+		"Backup of      " + v.Email + " on test.invalid, 2026-12-18 14:20:14 UTC\n",
 		"Checksums      OK (2 files)\n",
 		"Items          3 decrypted: 2 active, 1 in trash, 0 archived\n",
 		"               login 2, passport 1\n",
@@ -68,14 +70,14 @@ func TestVerifyClean(t *testing.T) {
 }
 
 func TestVerifyReportsProblems(t *testing.T) {
-	v := testvault.New("me@example.com", testPassword)
+	v := testvault.New()
 	bad := v.AddItem(testvault.Item{Type: vault.Login, Name: "Tampered",
 		Attachments: []testvault.Attachment{{FileName: "a.txt", Content: []byte("a")}}})
 	v.Tamper(bad)
 	missing := v.AddItem(testvault.Item{Type: vault.SecureNote, Name: "Note",
 		Attachments: []testvault.Attachment{{FileName: "b.txt", Content: []byte("b"), NotDownloaded: true}}})
 
-	out, err := runVerify(t, writeArchive(t, v), testPassword)
+	out, err := runVerify(t, writeArchive(t, v), v.Password)
 	var exit *exitError
 	if !errors.As(err, &exit) || exit.code != exitPartial {
 		t.Fatalf("err = %v, want exit code %d\n%s", err, exitPartial, out)
@@ -95,7 +97,7 @@ func TestVerifyReportsProblems(t *testing.T) {
 }
 
 func TestVerifyWrongPassword(t *testing.T) {
-	v := testvault.New("me@example.com", testPassword)
+	v := testvault.New()
 	v.AddItem(testvault.Item{Type: vault.Login, Name: "x"})
 	out, err := runVerify(t, writeArchive(t, v), "wrong")
 	if !errors.Is(err, bwcrypto.ErrWrongPassword) || out != "" {

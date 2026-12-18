@@ -1,3 +1,7 @@
+// Tests of logging in with the email and master password against pwServer, a
+// scripted identity server: two-step login, new-device codes, the server's salt
+// and the errors.
+
 package bwclient
 
 import (

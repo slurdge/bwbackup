@@ -1,3 +1,7 @@
+// Tests of Mirror, which makes a KeePass database mirror a vault: groups,
+// entries, updates, the recycle bin and idempotence. The vault is the sample
+// (sample_test.go); the database is in memory unless the test saves it.
+
 package keepass
 
 import (

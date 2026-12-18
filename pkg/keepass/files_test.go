@@ -1,3 +1,6 @@
+// Tests of attachments in the mirror: added as entry files, removed when the
+// item drops them, and failures to load them. A loader stands in for the archive.
+
 package keepass
 
 import (
@@ -46,7 +49,7 @@ func mirrorFiles(t *testing.T, db *kp.Database, snap *vault.Snapshot, l *loader)
 // docs is an item with two attachments of the same name, one valid base64
 // (stored as is, never decoded), and one encrypted with the item key.
 func docs() (*testvault.Vault, string) {
-	v := testvault.New("me@example.com", "master")
+	v := testvault.New()
 	id := v.AddItem(testvault.Item{Type: vault.SecureNote, Name: "Docs", Attachments: []testvault.Attachment{
 		{FileName: "a.txt", Content: []byte("SGVsbG8=")},
 		{FileName: "a.txt", Content: []byte("second")},

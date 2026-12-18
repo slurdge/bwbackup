@@ -1,3 +1,7 @@
+// The sample vault shared by this package's tests: a synthetic vault, built by
+// internal/testvault, with every kind of item, folder and shared folder. Also
+// toItem, the test oracle that rebuilds an item from its entry.
+
 package keepass
 
 import (
@@ -49,7 +53,7 @@ func githubItem(folder, password string) testvault.Item {
 
 func newSample(t *testing.T) *sample {
 	t.Helper()
-	s := &sample{v: testvault.New("me@example.com", "master"), ids: map[string]string{}}
+	s := &sample{v: testvault.New(), ids: map[string]string{}}
 	v := s.v
 	work := v.AddFolder("Work")
 	projects := v.AddFolder("Work/Projects")

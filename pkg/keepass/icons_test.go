@@ -1,3 +1,6 @@
+// Tests of website icons in the mirror. iconServer stands in for the favicon
+// fetcher, so no network is used.
+
 package keepass
 
 import (
@@ -86,7 +89,7 @@ func login(name, uri string) testvault.Item {
 // sites is a vault of logins whose icons are known, missing, unreachable or
 // never asked for.
 func sites() (*testvault.Vault, map[string]string) {
-	v := testvault.New("me@example.com", "master")
+	v := testvault.New()
 	ids := map[string]string{}
 	for _, it := range []testvault.Item{
 		login("GitHub", "https://github.com/login"),

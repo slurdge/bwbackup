@@ -1,3 +1,6 @@
+// Tests of the mapping of a Bitwarden item to a KeePass entry, on the sample
+// vault (sample_test.go).
+
 package keepass
 
 import (

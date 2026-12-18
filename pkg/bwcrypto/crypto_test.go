@@ -1,3 +1,7 @@
+// Tests of the key derivation and decryption primitives, against the test
+// vectors of Bitwarden's SDK (sdkvectors_test.go), and of encrypted string
+// parsing.
+
 package bwcrypto
 
 import (

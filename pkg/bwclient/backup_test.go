@@ -1,3 +1,7 @@
+// Tests of backup against fakeServer, an httptest imitation of a Bitwarden
+// server. The vault is a few lines of JSON: backup stores it as the server sends
+// it, encrypted, and never decrypts it.
+
 package bwclient
 
 import (

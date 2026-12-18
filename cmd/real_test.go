@@ -1,3 +1,7 @@
+// Tests of verify and sync on a real archive, kept out of the repository.
+// They are skipped unless BWBACKUP_TEST_ARCHIVE and BWBACKUP_TEST_PASSWORD are
+// set (see README.md, Testing), and log counts only, never vault content.
+
 package cmd
 
 import (
@@ -26,10 +30,9 @@ func TestRealArchiveSync(t *testing.T) {
 	}
 	defer src.close()
 	kdbx := filepath.Join(t.TempDir(), "real.kdbx")
-	reuse := func(bool) (string, error) { return "", nil }
 	for _, want := range []string{"KeePass file written", "already up to date"} {
 		var out strings.Builder
-		if err := mirrorInto(kdbx, src, syncOptions{}, reuse, &out); err != nil {
+		if err := mirrorInto(kdbx, src, syncOptions{}, reuseMaster, &out); err != nil {
 			t.Fatal(err)
 		}
 		t.Log("\n" + out.String()) // counts only

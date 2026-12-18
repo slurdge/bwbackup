@@ -1,3 +1,8 @@
+// Tests of the archive format: file names, safe attachment paths, writing an
+// archive and reading it back, never overwriting a file, leaving nothing
+// behind when aborted, and detecting corrupted or unknown files. The archives
+// are built directly: their content is opaque here.
+
 package bwarchive
 
 import (

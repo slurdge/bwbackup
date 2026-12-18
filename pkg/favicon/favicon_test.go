@@ -1,3 +1,7 @@
+// Tests of website icons: which host an item's URI gives (and which are never
+// asked for), ICO decoding, converting to PNG, and fetching from an httptest
+// icon server.
+
 package favicon
 
 import (

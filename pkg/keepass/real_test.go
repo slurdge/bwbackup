@@ -1,3 +1,6 @@
+// Tests of the mirror on a real archive, kept out of the repository: skipped
+// unless BWBACKUP_TEST_ARCHIVE and BWBACKUP_TEST_PASSWORD are set.
+
 package keepass
 
 import (

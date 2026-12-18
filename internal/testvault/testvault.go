@@ -79,10 +79,21 @@ var (
 	rsaKey  *rsa.PrivateKey
 )
 
-// New starts an empty vault for email, whose master password is password.
+// The account of the vaults New makes.
+const (
+	Email    = "me@example.com"
+	Password = "master"
+)
+
+// New starts an empty vault for the account Email, whose master password is
+// Password.
+func New() *Vault { return NewAccount(Email, Password) }
+
+// NewAccount starts an empty vault for email, whose master password is
+// password: for tests about the account itself, such as email normalization.
 // It uses PBKDF2 with the fewest iterations Bitwarden allows, to keep tests
 // fast.
-func New(email, password string) *Vault {
+func NewAccount(email, password string) *Vault {
 	rsaOnce.Do(func() { rsaKey = must(rsa.GenerateKey(rand.Reader, 2048)) })
 	v := &Vault{
 		Email:    email,
