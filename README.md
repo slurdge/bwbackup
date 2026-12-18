@@ -138,7 +138,8 @@ The file is `--to`. By default it is `<email>@<server>.kdbx` in the current
 directory (the name `backup` gives its archives, without the time), or, with
 `--from`, the archive's name with `.kdbx` instead of `.bwbak.zip`, next to it.
 
-The mirror goes at the top level of the file. `--group NAME` puts it in a
+The mirror goes at the top level of the file (a new file's top group is named
+`Bitwarden`). `--group NAME` puts it in a
 group of that name instead, to keep it apart from other entries in the file,
 or from another account's mirror. Changing `--group` later moves the mirror;
 a group it leaves empty goes to the recycle bin. The mirror holds:

@@ -39,7 +39,8 @@ func Cost(account bwarchive.KDF) Argon2 {
 }
 
 // New returns an empty KDBX 4 database encrypted with ChaCha20, its key
-// derived with Argon2d. Its protected values are in clear until Save.
+// derived with Argon2d, its root group named "Bitwarden". Its protected
+// values are in clear until Save.
 func New(password string, cost Argon2) *kp.Database {
 	db := kp.NewDatabase(kp.WithDatabaseKDBXVersion40())
 	db.Credentials = kp.NewPasswordCredentials(password)
@@ -48,7 +49,7 @@ func New(password string, cost Argon2) *kp.Database {
 	p.Iterations = uint64(cost.Iterations)
 	p.Parallelism = uint32(cost.Parallelism)
 	root := kp.NewGroup()
-	root.Name = "Root"
+	root.Name, root.IconID = rootGroup, iconMirror
 	db.Content.Root.Groups = []kp.Group{root}
 	db.Content.Meta.RecycleBinEnabled = w.NewBoolWrapper(true)
 	return db

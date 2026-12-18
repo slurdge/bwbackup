@@ -16,11 +16,11 @@ import (
 
 var testNow = func() time.Time { return time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC) }
 
-// run mirrors into a "Bitwarden" group: the mode with the most groups to
-// manage. TestMirrorAtRoot covers the default.
+// run mirrors into a "BW" group: the mode with the most groups to manage.
+// TestMirrorAtRoot covers the default.
 func run(t *testing.T, db *kp.Database, snap *vault.Snapshot) *Report {
 	t.Helper()
-	return mirrorIn(t, db, snap, "Bitwarden")
+	return mirrorIn(t, db, snap, "BW")
 }
 
 func mirrorIn(t *testing.T, db *kp.Database, snap *vault.Snapshot, group string) *Report {
@@ -83,16 +83,16 @@ func checkCounts(t *testing.T, r *Report, want map[Action]int) {
 	}
 }
 
-const bw, shared = "Root > Bitwarden", "Root > Bitwarden > Shared vaults > Acme"
+const bw, shared = "Bitwarden > BW", "Bitwarden > BW > Shared vaults > Acme"
 
 // sampleLocations returns where the sample's entries go, mirrored in group.
 func sampleLocations(group string) map[string]string {
-	g := strings.TrimSuffix("Root > "+group, " > ")
+	g := strings.TrimSuffix("Bitwarden > "+group, " > ")
 	acme := g + " > Shared vaults > Acme"
 	return map[string]string{
 		"GitHub": g + " > Work > Projects", "Mail": g, "Visa": g + " > Personal", "Me": g,
 		"Server": g, "Note": g + " > Orphan/Child", "Router": acme + " > Team > Infra",
-		"Org note": acme, "Old": "Root > Recycle Bin", "Future": g,
+		"Org note": acme, "Old": "Bitwarden > Recycle Bin", "Future": g,
 	}
 }
 
@@ -105,8 +105,12 @@ func TestMirrorCreates(t *testing.T) {
 	if !r.Modified || len(r.Warnings) > 0 {
 		t.Errorf("modified = %v, warnings = %v", r.Modified, r.Warnings)
 	}
-	if got, want := locations(db), sampleLocations("Bitwarden"); !reflect.DeepEqual(got, want) {
+	if got, want := locations(db), sampleLocations("BW"); !reflect.DeepEqual(got, want) {
 		t.Errorf("locations:\n got %v\nwant %v", got, want)
+	}
+	top := &db.Content.Root.Groups[0]
+	if g := findGroup(top, (&mirror{account: snap.UserID}).uuid("root", "")); g.IconID != iconMirror || g.Groups[0].IconID != iconFolder {
+		t.Errorf("icons: mirror group %d, folder %d", g.IconID, g.Groups[0].IconID)
 	}
 
 	e := entryTitled(t, db, "GitHub")
@@ -224,7 +228,7 @@ func TestMirrorRecyclesAndRestores(t *testing.T) {
 	r := run(t, db, s.snapshot(t))
 	checkCounts(t, r, map[Action]int{Recycled: 2, Unchanged: 8})
 	loc := locations(db)
-	if loc["Mail"] != "Root > Recycle Bin" || loc["Server"] != "Root > Recycle Bin" {
+	if loc["Mail"] != "Bitwarden > Recycle Bin" || loc["Server"] != "Bitwarden > Recycle Bin" {
 		t.Errorf("Mail in %q, Server in %q", loc["Mail"], loc["Server"])
 	}
 	r = run(t, db, s.snapshot(t)) // already in the bin
@@ -294,9 +298,9 @@ func TestMirrorGroups(t *testing.T) {
 	}
 	walk(root, "")
 	slices.Sort(groups)
-	want := []string{"Root", bw, bw + " > Orphan/Child", bw + " > Private", bw + " > Shared vaults", shared,
+	want := []string{"Bitwarden", bw, bw + " > Orphan/Child", bw + " > Private", bw + " > Shared vaults", shared,
 		shared + " > Team", shared + " > Team > Infra", shared + " > Zeta", bw + " > Work",
-		"Root > Recycle Bin", "Root > Recycle Bin > Projects"}
+		"Bitwarden > Recycle Bin", "Bitwarden > Recycle Bin > Projects"}
 	slices.Sort(want)
 	if !reflect.DeepEqual(groups, want) {
 		t.Errorf("groups:\n got %q\nwant %q", groups, want)
@@ -367,12 +371,12 @@ func TestMirrorAtRoot(t *testing.T) {
 	r := mirrorIn(t, db, snap, "")
 	checkCounts(t, r, map[Action]int{Created: 10})
 	want := sampleLocations("")
-	want["Mine"] = "Root"
+	want["Mine"] = "Bitwarden"
 	if got := locations(db); !reflect.DeepEqual(got, want) {
 		t.Errorf("locations:\n got %v\nwant %v", got, want)
 	}
-	if top.Name != "Root" || len(top.CustomData) != 0 {
-		t.Errorf("the database's root group became %q %v", top.Name, top.CustomData)
+	if top.Name != "Bitwarden" || top.IconID != iconMirror || len(top.CustomData) != 0 { // as New made it
+		t.Errorf("the database's root group became %q, icon %d, %v", top.Name, top.IconID, top.CustomData)
 	}
 	r = mirrorIn(t, db, snap, "")
 	checkCounts(t, r, map[Action]int{Unchanged: 10})
@@ -391,15 +395,15 @@ func TestMirrorSwitchesGroup(t *testing.T) {
 
 	// Only the entries outside any folder move: the folder groups move with
 	// their entries.
-	r := mirrorIn(t, db, snap, "Bitwarden")
+	r := mirrorIn(t, db, snap, "Mirror")
 	checkCounts(t, r, map[Action]int{Moved: 4, Unchanged: 6})
-	if got, want := locations(db), sampleLocations("Bitwarden"); !reflect.DeepEqual(got, want) {
+	if got, want := locations(db), sampleLocations("Mirror"); !reflect.DeepEqual(got, want) {
 		t.Errorf("locations:\n got %v\nwant %v", got, want)
 	}
 
-	r = mirrorIn(t, db, snap, "BW")
+	r = mirrorIn(t, db, snap, "Renamed")
 	checkCounts(t, r, map[Action]int{Unchanged: 10})
-	if got, want := locations(db), sampleLocations("BW"); !r.Modified || !reflect.DeepEqual(got, want) {
+	if got, want := locations(db), sampleLocations("Renamed"); !r.Modified || !reflect.DeepEqual(got, want) {
 		t.Errorf("modified = %v, locations:\n got %v\nwant %v", r.Modified, got, want)
 	}
 

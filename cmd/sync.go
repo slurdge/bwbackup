@@ -36,9 +36,9 @@ for in the terminal.
 The KeePass file is --to, by default the archive's name with .kdbx instead of
 ` + bwarchive.Extension + `, or <email>@<server>.kdbx in the current directory for the server.
 
-The mirror goes at the top level of the file, or in the group named by
---group, to keep it apart from other entries (another account's mirror, for
-example):
+The mirror goes at the top level of the file (named "Bitwarden" in a new
+file), or in the group named by --group, to keep it apart from other entries
+(another account's mirror, for example):
   - one group per folder, nested as Bitwarden shows them; items without a
     folder go directly at the top (or in the group);
   - "Shared vaults", with a group per organization holding its shared

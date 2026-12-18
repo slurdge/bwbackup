@@ -18,12 +18,14 @@ import (
 const (
 	SharedVaultsGroup = "Shared vaults"
 	recycleBinGroup   = "Recycle Bin"
+	rootGroup         = "Bitwarden" // of a new database
 )
 
 // KeePass icons (the standard icon set).
 const (
 	iconFolder     = 48
 	iconRecycleBin = 43
+	iconMirror     = 52 // the group holding the mirror; a padlock in KeePassXC
 )
 
 // Options configures Mirror.
@@ -265,6 +267,9 @@ func (m *mirror) applyGroups() error {
 			if !ok {
 				g = kp.NewGroup()
 				g.UUID, g.Name, g.IconID = wg.uuid, wg.name, iconFolder
+				if wg.uuid == m.root { // the group named by Options.Group
+					g.IconID = iconMirror
+				}
 			}
 			g.Times.LocationChanged = m.stamp(m.now())
 			parent.Groups = append(parent.Groups, g)
