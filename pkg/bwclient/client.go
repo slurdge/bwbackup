@@ -80,6 +80,9 @@ func (c *Client) newRequest(ctx context.Context, method, url string, body io.Rea
 	req.Header.Set("Bitwarden-Client-Name", clientName)
 	req.Header.Set("Bitwarden-Client-Version", clientVersion)
 	req.Header.Set("Device-Type", strconv.Itoa(c.device.Type))
+	// Required by send-email-login, which binds the emailed code to the
+	// device; Bitwarden's own clients send it on every request.
+	req.Header.Set("Device-Identifier", c.device.Identifier)
 	return req, nil
 }
 

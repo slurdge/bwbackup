@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -22,6 +24,10 @@ type APIError struct {
 	Code    string // OAuth "error" value, when present
 	Message string // human-readable message from the server, when present
 	kind    error
+
+	// TwoFactorProviders lists the account's two-step login methods
+	// (Bitwarden's numbers) when the server asks for one.
+	TwoFactorProviders []int
 }
 
 func (e *APIError) Error() string {
@@ -74,6 +80,16 @@ func parseError(status int, body []byte) *APIError {
 	switch {
 	case isPresent(r.TwoFactorProviders2) || isPresent(r.TwoFactorProviders):
 		e.kind = ErrTwoFactorRequired
+		// A map keyed by provider number, as a string on both Bitwarden
+		// and Vaultwarden: {"0": null, "1": {"Email": "m***@example.com"}}.
+		var providers map[string]json.RawMessage
+		_ = json.Unmarshal(r.TwoFactorProviders2, &providers)
+		for k := range providers {
+			if n, err := strconv.Atoi(k); err == nil {
+				e.TwoFactorProviders = append(e.TwoFactorProviders, n)
+			}
+		}
+		slices.Sort(e.TwoFactorProviders)
 	case strings.Contains(text, "new device verification"):
 		e.kind = ErrNewDeviceVerification
 	case r.HCaptchaSiteKey != "":

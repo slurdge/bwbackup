@@ -137,31 +137,49 @@ func keepIdentityFields(body []byte) ([]byte, error) {
 	return json.MarshalIndent(kept, "", "  ")
 }
 
-// Prelogin asks the server for the key-derivation settings of an account.
+// Prelogin asks the server for the key-derivation settings of an account,
+// and its master-key salt when the server states one (empty otherwise).
 // Newer servers answer under the identity service, older ones under the API.
-func (c *Client) Prelogin(ctx context.Context, email string) (*bwarchive.KDF, error) {
+func (c *Client) Prelogin(ctx context.Context, email string) (*bwarchive.KDF, string, error) {
 	in := map[string]string{"email": strings.ToLower(strings.TrimSpace(email))}
 	body, err := c.postJSON(ctx, c.server.IdentityURL+"/accounts/prelogin", in)
 	if err != nil {
 		var apiErr *APIError
 		if !errors.As(err, &apiErr) || (apiErr.Status != 404 && apiErr.Status != 405) {
-			return nil, fmt.Errorf("prelogin: %w", err)
+			return nil, "", fmt.Errorf("prelogin: %w", err)
 		}
 		if body, err = c.postJSON(ctx, c.server.APIURL+"/accounts/prelogin", in); err != nil {
-			return nil, fmt.Errorf("prelogin: %w", err)
+			return nil, "", fmt.Errorf("prelogin: %w", err)
 		}
 	}
+	// Bitwarden is moving from the flat kdf* fields, to be removed, to
+	// kdfSettings and salt (PasswordPreloginResponseModel, PM-28143).
 	var r struct {
 		Kdf            int  `json:"kdf"`
 		KdfIterations  int  `json:"kdfIterations"`
 		KdfMemory      *int `json:"kdfMemory"`
 		KdfParallelism *int `json:"kdfParallelism"`
+		KdfSettings    *struct {
+			KdfType     int  `json:"kdfType"`
+			Iterations  int  `json:"iterations"`
+			Memory      *int `json:"memory"`
+			Parallelism *int `json:"parallelism"`
+		} `json:"kdfSettings"`
+		Salt *string `json:"salt"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
-		return nil, fmt.Errorf("prelogin: invalid response: %w", err)
+		return nil, "", fmt.Errorf("prelogin: invalid response: %w", err)
 	}
-	if r.KdfIterations <= 0 {
-		return nil, errors.New("prelogin: the server returned no KDF settings")
+	kdf := &bwarchive.KDF{Type: r.Kdf, Iterations: r.KdfIterations, Memory: r.KdfMemory, Parallelism: r.KdfParallelism}
+	if k := r.KdfSettings; k != nil && k.Iterations > 0 {
+		kdf = &bwarchive.KDF{Type: k.KdfType, Iterations: k.Iterations, Memory: k.Memory, Parallelism: k.Parallelism}
 	}
-	return &bwarchive.KDF{Type: r.Kdf, Iterations: r.KdfIterations, Memory: r.KdfMemory, Parallelism: r.KdfParallelism}, nil
+	if kdf.Iterations <= 0 {
+		return nil, "", errors.New("prelogin: the server returned no KDF settings")
+	}
+	var salt string
+	if r.Salt != nil {
+		salt = *r.Salt
+	}
+	return kdf, salt, nil
 }

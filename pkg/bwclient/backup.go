@@ -73,7 +73,7 @@ func (c *Client) Backup(ctx context.Context, s *Session, opts BackupOptions) (*B
 	}
 	kdf := s.KDF
 	if kdf == nil {
-		if kdf, err = c.Prelogin(ctx, vault.Profile.Email); err != nil {
+		if kdf, _, err = c.Prelogin(ctx, vault.Profile.Email); err != nil {
 			return nil, err
 		}
 	}
