@@ -1,0 +1,50 @@
+package cmd
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"golang.org/x/term"
+)
+
+var stdinReader = bufio.NewReader(os.Stdin)
+
+func interactive() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+
+// promptLine asks for a visible value. hint names the flag or environment
+// variable to use when there is no terminal to ask on.
+func promptLine(label, hint string) (string, error) {
+	if !interactive() {
+		return "", fmt.Errorf("%s is required (%s)", label, hint)
+	}
+	fmt.Fprintf(os.Stderr, "%s: ", label)
+	line, err := stdinReader.ReadString('\n')
+	if err != nil && line == "" {
+		return "", err
+	}
+	if line = strings.TrimSpace(line); line == "" {
+		return "", errors.New(label + " is required")
+	}
+	return line, nil
+}
+
+// promptSecret asks for a hidden value.
+func promptSecret(label, hint string) (string, error) {
+	if !interactive() {
+		return "", fmt.Errorf("%s is required (%s)", label, hint)
+	}
+	fmt.Fprintf(os.Stderr, "%s: ", label)
+	b, err := term.ReadPassword(int(os.Stdin.Fd()))
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+	s := strings.TrimSpace(string(b))
+	if s == "" {
+		return "", errors.New(label + " is required")
+	}
+	return s, nil
+}

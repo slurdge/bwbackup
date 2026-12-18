@@ -1,59 +1,39 @@
+// Package config holds bwbackup's settings: command-line flags, with
+// BWBACKUP_* environment variables as fallback (e.g. --client-id or
+// BWBACKUP_CLIENT_ID).
 package config
 
 import (
-	"time"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/spf13/viper"
 )
 
-// Provider defines a set of read-only methods for accessing the application
-// configuration params as defined in one of the config files.
-type Provider interface {
-	ConfigFileUsed() string
-	Get(key string) interface{}
-	GetBool(key string) bool
-	GetDuration(key string) time.Duration
-	GetFloat64(key string) float64
-	GetInt(key string) int
-	GetInt64(key string) int64
-	GetSizeInBytes(key string) uint
-	GetString(key string) string
-	GetStringMap(key string) map[string]interface{}
-	GetStringMapString(key string) map[string]string
-	GetStringMapStringSlice(key string) map[string][]string
-	GetStringSlice(key string) []string
-	GetTime(key string) time.Time
-	InConfig(key string) bool
-	IsSet(key string) bool
-	Set(key string, value interface{})
-}
+var v = newViper()
 
-var defaultConfig *viper.Viper
-
-// Config returns a default config providers
-func Config() Provider {
-	return defaultConfig
-}
-
-// LoadConfigProvider returns a configured viper instance
-func LoadConfigProvider(appName string) Provider {
-	return readViperConfig(appName)
-}
-
-func init() {
-	defaultConfig = readViperConfig("bwbackup")
-}
-
-func readViperConfig(appName string) *viper.Viper {
+func newViper() *viper.Viper {
 	v := viper.New()
-	v.SetEnvPrefix(appName)
+	v.SetEnvPrefix("bwbackup")
+	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	v.AutomaticEnv()
-
-	// global defaults
-
-	v.SetDefault("json_logs", false)
-	v.SetDefault("loglevel", "debug")
-	v.SetDefault("url", "")
-
 	return v
+}
+
+// Get returns the settings. A key such as "client-id" reads the flag bound to
+// it, else the BWBACKUP_CLIENT_ID environment variable.
+func Get() *viper.Viper { return v }
+
+// Dir returns bwbackup's per-user configuration directory, where state such as
+// the device identifier is kept. BWBACKUP_CONFIG_DIR overrides it.
+func Dir() (string, error) {
+	if d := v.GetString("config-dir"); d != "" {
+		return d, nil
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "bwbackup"), nil
 }

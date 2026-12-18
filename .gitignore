@@ -5,10 +5,12 @@ vendor/
 # Vault data and secrets: never commit
 *.kdbx
 *.kdbx.bak
-*.bwbak
+*.bwbak.zip
 key.json
 ans.json
+.env
 
 TODO.md
 PLAN.md
 ANALYSIS.md
+CLAUDE.md

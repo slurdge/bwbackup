@@ -1,18 +1,89 @@
 # bwbackup
 
-Bitwarden backup tool
+Back up a Bitwarden vault (bitwarden.com, bitwarden.eu, Vaultwarden or a
+self-hosted Bitwarden server), and mirror it into a KeePass database.
 
-## Getting started
+| Command  | What it does                                                    | Status  |
+|----------|-----------------------------------------------------------------|---------|
+| `backup` | Save the vault, still encrypted, into a `.bwbak.zip` archive    | ready   |
+| `verify` | Check that an archive decrypts with the master password         | planned |
+| `sync`   | Mirror the vault into a KeePass (`.kdbx`) file                  | planned |
 
-This project requires Go to be installed. On OS X with Homebrew you can just run `brew install go`.
-
-Running it then should be as simple as:
+## Encrypted backups
 
 ```console
-$ make
-$ ./bin/bwbackup
+$ export BWBACKUP_CLIENT_ID=user.xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+$ export BWBACKUP_CLIENT_SECRET=...
+$ bwbackup backup --server eu --output-dir /backups
+Backup written: /backups/me@example.com@bitwarden.eu-20261218-143005.bwbak.zip
+  412 items, 23 folders, 4 collections, 1 organizations, 7/7 attachments
+```
+
+`backup` logs in with a **personal API key**: in the web vault, open
+Account settings → Security → Keys → View API key. Vaultwarden shows it in
+the same place. This login skips two-factor authentication and needs no
+master password, so backups can run unattended (cron, scheduled task,
+container). Each key belongs to one account, so back up each account with its
+own key.
+
+`--server` takes `us` (the default), `eu`, or the URL of a self-hosted server
+such as `https://vault.example.com`.
+
+### What is in an archive
+
+A `.bwbak.zip` file is a zip archive holding:
+
+- `sync.json`: the vault exactly as the server returned it, still encrypted;
+- `identity.json`: the encrypted account keys and key-derivation settings,
+  from the login response (access and refresh tokens are never saved);
+- `attachments/`: the attachments, still encrypted;
+- `manifest.json`: account, server, key-derivation settings, counts, and a
+  SHA-256 of every file.
+
+Nothing is decrypted while backing up.
+
+### Security
+
+- The archive is protected by your **master password** and nothing else. It
+  is as sensitive as a copy of the server's database: anyone holding it can
+  try to guess the master password offline. Store it accordingly.
+- It decrypts with the master password the account had **when the backup was
+  taken**. After changing your master password, older archives still need the
+  old one.
+
+### Settings
+
+Every flag can also come from an environment variable:
+
+| Flag           | Environment variable     |
+|----------------|--------------------------|
+| `--server`     | `BWBACKUP_SERVER`        |
+| `--client-id`  | `BWBACKUP_CLIENT_ID`     |
+| *(no flag)*    | `BWBACKUP_CLIENT_SECRET` |
+| `--output-dir` | `BWBACKUP_OUTPUT_DIR`    |
+
+The client secret has no flag, to keep it out of the process list. Values
+that are missing are asked for when running in a terminal.
+
+bwbackup keeps a random device identifier in your configuration directory
+(`%AppData%\bwbackup` on Windows, `~/.config/bwbackup` on Linux,
+`~/Library/Application Support/bwbackup` on macOS); set
+`BWBACKUP_CONFIG_DIR` to use another directory.
+
+Exit codes: `0` success, `1` failure, `2` archive written but some
+attachments are missing.
+
+## Building
+
+Requires Go 1.26 or later.
+
+```console
+$ make build
+$ ./bin/bwbackup --help
 ```
 
 ### Testing
 
-``make test``
+```console
+$ make test
+```

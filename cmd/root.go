@@ -1,38 +1,80 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"os/signal"
 
+	"github.com/slurdge/bwbackup/config"
+	"github.com/slurdge/bwbackup/pkg/bwarchive"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
-var cfgFile string
+// Exit codes.
+const (
+	exitOK      = 0
+	exitFatal   = 1
+	exitPartial = 2 // finished, but some items could not be saved
+)
 
-// rootCmd represents the base command when called without any subcommands
-var rootCmd = &cobra.Command{
-	Use:   "generated code example",
-	Short: "A brief description of your application",
-	Long:  ``,
-	// Uncomment the following line if your bare application
-	// has an action associated with it:
-	//      Run: func(cmd *cobra.Command, args []string) { },
+// exitError ends the program with a specific exit code.
+type exitError struct {
+	code int
+	err  error
 }
 
-// Execute adds all child commands to the root command and sets flags appropriately.
-// This is called by main.main(). It only needs to happen once to the rootCmd.
-func Execute() {
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Println(err)
-		os.Exit(1)
-	}
+func (e *exitError) Error() string { return e.err.Error() }
+func (e *exitError) Unwrap() error { return e.err }
+
+var verbose bool
+
+var rootCmd = &cobra.Command{
+	Use:   "bwbackup",
+	Short: "Back up a Bitwarden vault and mirror it into KeePass",
+	Long: `bwbackup backs up a Bitwarden or Vaultwarden vault.
+
+  backup   save the vault, still encrypted, into a ` + bwarchive.Extension + ` archive`,
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		level := slog.LevelInfo
+		if verbose {
+			level = slog.LevelDebug
+		}
+		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+		// Bind only the running command's flags: viper keeps one binding per
+		// key, so binding every command's --server at init would let the last
+		// one registered win.
+		var err error
+		cmd.Flags().VisitAll(func(f *pflag.Flag) {
+			if bindErr := config.Get().BindPFlag(f.Name, f); bindErr != nil && err == nil {
+				err = bindErr
+			}
+		})
+		return err
+	},
 }
 
 func init() {
-	cobra.OnInitialize()
+	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "show debug messages")
+}
 
-	// Cobra also supports local flags, which will only run
-	// when this action is called directly.
-	// rootCmd.Flags().BoolP("toggle", "t", false, "Help message for toggle")
-
+// Execute runs the command line and exits with the right code.
+func Execute() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	err := rootCmd.ExecuteContext(ctx)
+	stop()
+	if err == nil {
+		os.Exit(exitOK)
+	}
+	fmt.Fprintln(os.Stderr, "Error:", err)
+	var e *exitError
+	if errors.As(err, &e) {
+		os.Exit(e.code)
+	}
+	os.Exit(exitFatal)
 }

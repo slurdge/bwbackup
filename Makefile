@@ -18,18 +18,17 @@ help:
 	@echo
 	@echo 'Usage:'
 	@echo '    make build           Compile the project.'
-	@echo '    make get-deps        runs dep ensure, mostly used for ci.'
-	
+	@echo '    make test            Run the tests.'
+	@echo '    make get-deps        Download the Go modules, mostly used for CI.'
 	@echo '    make clean           Clean the directory tree.'
 	@echo
 
 build:
 	@echo "building ${BIN_NAME} ${VERSION}"
-	@echo "GOPATH=${GOPATH}"
 	go build -ldflags "-X github.com/slurdge/bwbackup/version.GitCommit=${GIT_COMMIT}${GIT_DIRTY} -X github.com/slurdge/bwbackup/version.BuildDate=${BUILD_DATE}" -o bin/${BIN_NAME}
 
 get-deps:
-	dep ensure
+	go mod download
 
 clean:
 	@test ! -e bin/${BIN_NAME} || rm bin/${BIN_NAME}

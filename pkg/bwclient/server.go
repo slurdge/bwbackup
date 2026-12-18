@@ -1,0 +1,63 @@
+package bwclient
+
+import (
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/slurdge/bwbackup/pkg/bwarchive"
+)
+
+// Server holds the endpoints of a Bitwarden-compatible server.
+type Server struct {
+	Name        string // short name used in archive file names
+	IdentityURL string // no trailing slash
+	APIURL      string // no trailing slash
+}
+
+var (
+	// CloudUS is bitwarden.com.
+	CloudUS = Server{Name: "bitwarden.com", IdentityURL: "https://identity.bitwarden.com", APIURL: "https://api.bitwarden.com"}
+	// CloudEU is bitwarden.eu.
+	CloudEU = Server{Name: "bitwarden.eu", IdentityURL: "https://identity.bitwarden.eu", APIURL: "https://api.bitwarden.eu"}
+)
+
+// ParseServer turns a --server value into endpoints. It accepts "us" (or an
+// empty string), "eu", a cloud host name such as vault.bitwarden.com, or the
+// base URL of a self-hosted server (Vaultwarden or Bitwarden), whose endpoints
+// are then <base>/identity and <base>/api.
+func ParseServer(s string) (Server, error) {
+	s = strings.TrimSpace(s)
+	switch strings.ToLower(s) {
+	case "", "us":
+		return CloudUS, nil
+	case "eu":
+		return CloudEU, nil
+	}
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return Server{}, fmt.Errorf("invalid server %q: want us, eu or a URL", s)
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return Server{}, fmt.Errorf("invalid server %q: scheme must be http or https", s)
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "bitwarden.com", "vault.bitwarden.com":
+		return CloudUS, nil
+	case "bitwarden.eu", "vault.bitwarden.eu":
+		return CloudEU, nil
+	}
+	base := strings.TrimRight(u.Scheme+"://"+u.Host+u.Path, "/")
+	return Server{
+		Name:        strings.ReplaceAll(strings.ToLower(u.Host), ":", "_"),
+		IdentityURL: base + "/identity",
+		APIURL:      base + "/api",
+	}, nil
+}
+
+func (s Server) archiveInfo() bwarchive.Server {
+	return bwarchive.Server{Name: s.Name, IdentityURL: s.IdentityURL, APIURL: s.APIURL}
+}

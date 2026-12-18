@@ -1,164 +1,135 @@
+// Package bwclient talks to a Bitwarden-compatible server (bitwarden.com,
+// bitwarden.eu, Vaultwarden, self-hosted Bitwarden). It logs in and fetches
+// the vault as the server stores it, still encrypted. It never decrypts
+// anything: that is the job of package bwcrypto.
 package bwclient
 
 import (
-	"log"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
-
-	"github.com/go-resty/resty/v2"
+	"time"
 )
 
-type serverURLs struct {
-	preLoginURL string
-	identityURL string
-	syncURL     string
-}
+// clientName and clientVersion are sent as Bitwarden-Client-Name/-Version.
+// The server hides newer item types (SSH keys, for example) from clients that
+// report an older version, and a backup must contain everything; the version
+// is that of the official CLI whose data formats this tool targets.
+const (
+	clientName    = "cli"
+	clientVersion = "2025.12.0"
+)
 
-type preLogin struct {
-	Kdf           int `json:"Kdf"`
-	KdfIterations int `json:"KdfIterations"`
-}
+// Response size limits, to fail cleanly on a misbehaving server.
+const (
+	maxSmallBody = 4 << 20 // token, prelogin, attachment metadata
+	maxSyncBody  = 1 << 30 // the whole vault
+)
 
-type LoginInfo struct {
-	Key          string `json:"Key"`
-	PrivateKey   string `json:"PrivateKey"`
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
-	TokenType    string `json:"token_type"`
-}
-
-type Field struct {
-	Name  string
-	Type  int
-	Value string
-}
-
-type Cipher struct {
-	Edit       bool
-	Favorite   bool
-	Fields     []Field
-	FolderID   string
-	ID         string
-	Name       string
-	Notes      string
-	Object     string
-	SecureNote struct {
-		Fields []Field
-		Name   string
-		Notes  string
-		Type   int
-	}
-	Login struct {
-		Fields   []Field
-		Name     string
-		Notes    string
-		Username string
-		Password string
-		URI      string
-	}
-	Type         int
-	ViewPassword bool
-}
-
-type Vault struct {
-	Ciphers []Cipher
-}
-
+// Client is a Bitwarden API client. Create it with New.
 type Client struct {
-	server   string
-	login    LoginInfo
-	Vault    Vault
-	rawVault string
-	key      []byte
-	macKey   []byte
+	server    Server
+	device    Device
+	http      *http.Client
+	userAgent string
 }
 
-func getURLs(server string) serverURLs {
-	if server != "" {
-		baseURL := server
-		if !strings.HasPrefix(baseURL, "http") {
-			baseURL = "https://" + baseURL
-		}
-		if !strings.HasSuffix(baseURL, "/") {
-			baseURL = baseURL + "/"
-		}
-		return serverURLs{
-			baseURL + "api/accounts/prelogin",
-			baseURL + "identity/connect/token",
-			baseURL + "api/sync",
-		}
+// Option configures a Client.
+type Option func(*Client)
+
+// WithHTTPClient sets the HTTP client used for all requests.
+func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.http = h } }
+
+// WithUserAgent sets the User-Agent header.
+func WithUserAgent(ua string) Option { return func(c *Client) { c.userAgent = ua } }
+
+// New returns a client for server, identifying itself as device.
+func New(server Server, device Device, opts ...Option) *Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = time.Minute
+	c := &Client{
+		server:    server,
+		device:    device,
+		http:      &http.Client{Transport: t},
+		userAgent: "bwbackup",
 	}
-
-	log.Fatal("Fill in the URLS for official!")
-	return serverURLs{
-		"",
-		"",
-		"",
+	for _, o := range opts {
+		o(c)
 	}
-
+	return c
 }
 
-func New(server string) Client {
-	return Client{server: server}
-}
+// Server returns the server this client talks to.
+func (c *Client) Server() Server { return c.server }
 
-// Login to the bitwarden server
-func (bwclient *Client) Login(email string, password string) error {
-	client := resty.New()
-	urls := getURLs(bwclient.server)
-	body := `{"email":"` + email + `"}`
-	prelogin := preLogin{}
-	var err error
-	_, err = client.R().
-		SetHeader("Content-Type", "application/json").
-		SetBody(body).
-		SetResult(&prelogin).
-		Post(urls.preLoginURL)
+// newRequest builds a request to the Bitwarden server itself, with the
+// headers the server expects from a client.
+func (c *Client) newRequest(ctx context.Context, method, url string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	masterPasswordHash := hashedPassword([]byte(password), []byte(strings.ToLower(email)), prelogin.KdfIterations)
-
-	_, err = client.R().
-		SetHeader("Content-Type", "application/x-www-form-urlencoded").
-		SetFormData(map[string]string{
-			"grant_type":       "password",
-			"username":         email,
-			"password":         masterPasswordHash,
-			"scope":            "api offline_access",
-			"client_id":        "browser",
-			"deviceType":       "3",
-			"deviceIdentifier": "aac2e34a-44db-42ab-a733-5322dd582c3d",
-			"deviceName":       "firefox",
-			"devicePushToken":  "",
-		}).
-		SetResult(&bwclient.login).
-		Post(urls.identityURL)
-	if err != nil {
-		return err
-	}
-	masterKey := makeKey([]byte(password), []byte(email), prelogin.KdfIterations)
-	key, macKey := StretchKey(masterKey)
-	stretched, err := decrypt(bwclient.login.Key, key, macKey)
-	if err != nil {
-		return err
-	}
-	bwclient.key, bwclient.macKey = stretched[:32], stretched[32:64]
-
-	return nil
+	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Bitwarden-Client-Name", clientName)
+	req.Header.Set("Bitwarden-Client-Version", clientVersion)
+	req.Header.Set("Device-Type", strconv.Itoa(c.device.Type))
+	return req, nil
 }
 
-func (bwclient *Client) Sync() error {
-	client := resty.New()
-	urls := getURLs(bwclient.server)
-	var err error
-	var resp *resty.Response
-	resp, err = client.R().SetHeader("Authorization", "Bearer "+bwclient.login.AccessToken).
-		SetResult(&bwclient.Vault).
-		Get(urls.syncURL)
-	bwclient.rawVault = resp.String()
-	return err
+// do sends req and returns the body of a 2xx response, or an *APIError.
+func (c *Client) do(req *http.Request, limit int64) ([]byte, error) {
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Path, err)
+	}
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("%s %s: response larger than %d bytes", req.Method, req.URL.Path, limit)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, parseError(resp.StatusCode, body)
+	}
+	return body, nil
 }
 
-func (bwclient *Client) Decrypt(value string) ([]byte, error) {
-	return decrypt(value, bwclient.key, bwclient.macKey)
+func (c *Client) postForm(ctx context.Context, url string, form url.Values) ([]byte, error) {
+	req, err := c.newRequest(ctx, http.MethodPost, url, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+	return c.do(req, maxSmallBody)
+}
+
+func (c *Client) postJSON(ctx context.Context, url string, in any) ([]byte, error) {
+	data, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	req, err := c.newRequest(ctx, http.MethodPost, url, bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	return c.do(req, maxSmallBody)
+}
+
+func (c *Client) getAuthorized(ctx context.Context, s *Session, url string, limit int64) ([]byte, error) {
+	req, err := c.newRequest(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.accessToken)
+	return c.do(req, limit)
 }

@@ -1,0 +1,2 @@
+# Keep LF line endings in the repository and in every checkout, on all platforms.
+* text=auto eol=lf
