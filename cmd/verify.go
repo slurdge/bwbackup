@@ -148,7 +148,7 @@ func verifyAttachments(a *bwarchive.Archive, snap *vault.Snapshot, problems *[]s
 			*problems = append(*problems, fmt.Sprintf("attachment %s: its item does not list it", id))
 			continue
 		}
-		err := decryptAttachment(a, rec, att)
+		_, err := decryptAttachment(a, rec, att)
 		if err != nil {
 			*problems = append(*problems, fmt.Sprintf("attachment %s: %v", id, err))
 			continue
@@ -158,15 +158,21 @@ func verifyAttachments(a *bwarchive.Archive, snap *vault.Snapshot, problems *[]s
 	return ok, skipped
 }
 
-func decryptAttachment(a *bwarchive.Archive, rec bwarchive.Attachment, att vault.Attachment) error {
+// decryptAttachment returns the content of an attachment stored in the
+// archive.
+func decryptAttachment(a *bwarchive.Archive, rec bwarchive.Attachment, att vault.Attachment) ([]byte, error) {
 	enc, err := a.ReadAttachment(rec.CipherID, rec.AttachmentID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	return openAttachment(enc, att)
+}
+
+// openAttachment decrypts an attachment's encrypted content.
+func openAttachment(enc []byte, att vault.Attachment) ([]byte, error) {
 	k, err := bwcrypto.NewSymmetricKey(att.Key)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, err = bwcrypto.DecryptBuffer(enc, k)
-	return err
+	return bwcrypto.DecryptBuffer(enc, k)
 }

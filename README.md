@@ -157,12 +157,20 @@ included), custom fields (hidden ones protected), card, identity, SSH key and
 other details as named fields, sensitive ones protected. Favorite and archived
 items are tagged `Favorite` and `Archived`. The rest of the item (IDs, dates,
 field types...) is kept in the entry's plugin data, so the file holds the
-whole item. Passkeys and attachments are not mirrored yet.
+whole item. Passkeys are not mirrored as KeePassXC passkeys yet.
+
+Attachments become the entry's attachments, decrypted (two with the same name
+become `name.txt` and `name (2).txt`). An attachment is downloaded, or read
+from the archive, only when the entry does not hold it yet: Bitwarden never
+changes a file, it only adds and deletes them. One that cannot be loaded (a
+failed download, or missing from an archive made with `--no-attachments`)
+leaves the entry with the copy it had, if any. KeePass keeps the whole file in
+memory, attachments included.
 
 When an item changes, its entry keeps the previous version in its history.
-Edits made in KeePass to mirrored entries are undone on the next run (a
-warning names them, and the edit stays in the history); entries and groups you
-add yourself are left alone.
+Edits made in KeePass to mirrored entries, attachments included, are undone
+on the next run (a warning names them, and the edit stays in the history);
+entries and groups you add yourself are left alone.
 
 | Flag           | What it does                                              |
 |----------------|-----------------------------------------------------------|
@@ -189,8 +197,9 @@ mirror apart from your own entries) is the simplest. If you merge a
 separate mirror file into it instead, items recycled by the mirror land in a
 group named `Recycle Bin` that is not your file's own recycle bin.
 
-Exit codes: `0` success, `1` failure, `2` file written but some items could
-not be decrypted (their entries were left as they were).
+Exit codes: `0` success, `1` failure, `2` file written but some items or
+attachments could not be decrypted or downloaded (their entries were left as
+they were).
 
 ## Building
 

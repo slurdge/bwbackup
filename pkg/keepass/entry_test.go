@@ -95,7 +95,8 @@ func TestFromItemRoundTripsEveryItem(t *testing.T) {
 
 func TestCanonical(t *testing.T) {
 	it := vault.Item{Data: []byte(`{
-		"Object":"cipherDetails","Id":"x","Edit":true,"Key":"2.k","Data":"{}","Attachments":[{"url":"signed"}],
+		"Object":"cipherDetails","Id":"x","Edit":true,"Key":"2.k","Data":"{}",
+		"Attachments":[{"Id":"a1","Url":"https://x/a1?token=t","FileName":"f.txt","Size":"3","SizeName":"3 Bytes","Key":"2.k","Object":"attachment"}],
 		"Name":"n","Notes":null,"Fields":[],"CollectionIds":[],"SharedFolderIds":["c"],
 		"Login":{"Name":"n","Notes":null,"Fields":null,"Response":null,"Uri":"https://a","Uris":[{"Uri":"https://a","UriChecksum":"h","Match":null}],"Password":"p"}
 	}`)}
@@ -103,7 +104,7 @@ func TestCanonical(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"collectionIds":["c"],"id":"x","login":{"password":"p","uris":[{"uri":"https://a"}]},"name":"n"}`
+	want := `{"attachments":[{"fileName":"f.txt","id":"a1","size":"3"}],"collectionIds":["c"],"id":"x","login":{"password":"p","uris":[{"uri":"https://a"}]},"name":"n"}`
 	if s, _ := marshal(got); s != want {
 		t.Errorf("Canonical = %s\nwant        %s", s, want)
 	}

@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/slurdge/bwbackup/internal/testvault"
 	"github.com/slurdge/bwbackup/pkg/keepass"
 	"github.com/slurdge/bwbackup/pkg/vault"
+	kp "github.com/tobischo/gokeepasslib/v3"
 )
 
 func syncArchive(t *testing.T) (*source, *testvault.Vault) {
@@ -19,22 +21,75 @@ func syncArchive(t *testing.T) (*source, *testvault.Vault) {
 	folder := v.AddFolder("Work")
 	v.AddItem(testvault.Item{Type: vault.Login, Name: "Site", FolderID: folder, Content: map[string]any{
 		"login": map[string]any{"username": "me", "password": "pw"},
-	}})
+	}, Attachments: []testvault.Attachment{{FileName: "recovery.txt", Content: []byte("codes")}}})
 	v.AddItem(testvault.Item{Type: vault.SecureNote, Name: "Old", Trashed: true})
+	return openArchive(t, v), v
+}
+
+// openArchive writes v as an archive and opens it, until the test ends.
+func openArchive(t *testing.T, v *testvault.Vault) *source {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "a"+".bwbak.zip")
 	if err := v.WriteArchive(path); err != nil {
 		t.Fatal(err)
 	}
 	src, err := archiveSource(path, func(email string) (string, error) {
-		if email != "me@example.com" {
+		if email != v.Email {
 			t.Errorf("asked for the password of %q", email)
 		}
-		return "master", nil
+		return v.Password, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return src, v
+	t.Cleanup(func() { src.close() })
+	return src
+}
+
+// checkFiles checks that the entries in the KeePass file hold the content of
+// every attachment of src, and returns how many there are.
+func checkFiles(t *testing.T, kdbx, password string, src *source) int {
+	t.Helper()
+	db, err := keepass.Open(kdbx, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{} // item ID → contents, sorted
+	var walk func(g *kp.Group)
+	walk = func(g *kp.Group) {
+		for _, e := range g.Entries {
+			for _, d := range e.CustomData {
+				if d.Key != "bwbackup.id" {
+					continue
+				}
+				for _, b := range e.Binaries {
+					got[d.Value] = append(got[d.Value], string(db.FindBinary(b.Value.ID).Content))
+				}
+				slices.Sort(got[d.Value])
+			}
+		}
+		for i := range g.Groups {
+			walk(&g.Groups[i])
+		}
+	}
+	walk(&db.Content.Root.Groups[0])
+	n := 0
+	for _, it := range src.snap.Items {
+		var want []string
+		for _, a := range it.Attachments {
+			data, err := src.file(it.ID, a)
+			if err != nil {
+				t.Fatalf("attachment %s/%s: %v", it.ID, a.ID, err)
+			}
+			want = append(want, string(data))
+			n++
+		}
+		slices.Sort(want)
+		if !slices.Equal(got[it.ID], want) {
+			t.Errorf("item %s: the entry holds %d file(s) that differ from its %d attachment(s)", it.ID, len(got[it.ID]), len(want))
+		}
+	}
+	return n
 }
 
 func TestSyncFromArchive(t *testing.T) {
@@ -56,6 +111,9 @@ func TestSyncFromArchive(t *testing.T) {
 	}
 	if name := db.Content.Root.Groups[0].Groups[0].Name; name != "Work" { // at the top level
 		t.Errorf("first group is %q", name)
+	}
+	if n := checkFiles(t, kdbx, "master", src); n != 1 {
+		t.Errorf("%d attachment(s)", n)
 	}
 
 	before, _ := os.ReadFile(kdbx)
@@ -132,18 +190,37 @@ func TestSyncDryRun(t *testing.T) {
 func TestSyncReportsFailures(t *testing.T) {
 	v := testvault.New("me@example.com", "master")
 	v.Tamper(v.AddItem(testvault.Item{Type: vault.SecureNote, Name: "Bad"}))
-	path := filepath.Join(t.TempDir(), "a.bwbak.zip")
-	if err := v.WriteArchive(path); err != nil {
-		t.Fatal(err)
-	}
-	src, err := archiveSource(path, func(string) (string, error) { return "master", nil })
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := openArchive(t, v)
 	var out strings.Builder
-	err = mirrorInto(filepath.Join(t.TempDir(), "v.kdbx"), src, syncOptions{}, func(bool) (string, error) { return "", nil }, &out)
+	err := mirrorInto(filepath.Join(t.TempDir(), "v.kdbx"), src, syncOptions{}, func(bool) (string, error) { return "", nil }, &out)
 	var e *exitError
 	if !errors.As(err, &e) || e.code != exitPartial || !strings.Contains(out.String(), "1 skipped") {
 		t.Errorf("err = %v, output:\n%s", err, out.String())
+	}
+}
+
+func TestSyncMissingAttachments(t *testing.T) {
+	reuse := func(bool) (string, error) { return "", nil }
+	// Left out at backup time (--no-attachments): not a failure.
+	v := testvault.New("me@example.com", "master")
+	v.AddItem(testvault.Item{Type: vault.SecureNote, Name: "Docs", Attachments: []testvault.Attachment{{FileName: "a", Content: []byte("a"), Skipped: true}}})
+	var out strings.Builder
+	if err := mirrorInto(filepath.Join(t.TempDir(), "v.kdbx"), openArchive(t, v), syncOptions{}, reuse, &out); err != nil {
+		t.Errorf("err = %v", err)
+	}
+
+	// Failed to download at backup time: a failure, the rest is written.
+	v = testvault.New("me@example.com", "master")
+	v.AddItem(testvault.Item{Type: vault.SecureNote, Name: "Docs", Attachments: []testvault.Attachment{
+		{FileName: "a", Content: []byte("a"), NotDownloaded: true}, {FileName: "b", Content: []byte("b")},
+	}})
+	kdbx := filepath.Join(t.TempDir(), "v.kdbx")
+	err := mirrorInto(kdbx, openArchive(t, v), syncOptions{}, reuse, &out)
+	var e *exitError
+	if !errors.As(err, &e) || e.code != exitPartial || !strings.Contains(err.Error(), "1 item(s)") {
+		t.Errorf("err = %v", err)
+	}
+	if db, err := keepass.Open(kdbx, "master"); err != nil || len(db.Content.Root.Groups[0].Entries[0].Binaries) != 1 {
+		t.Errorf("the entry lacks the attachment that was backed up (err %v)", err)
 	}
 }

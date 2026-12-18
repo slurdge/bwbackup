@@ -48,7 +48,9 @@ file), or in the group named by --group, to keep it apart from other entries
 Each changed entry keeps its previous version in its history. Edits made in
 KeePass to mirrored entries are overwritten (and kept in the history);
 entries and groups added in KeePass are left alone. Favorite and archived
-items are tagged "Favorite" and "Archived".
+items are tagged "Favorite" and "Archived". Attachments become the entry's
+attachments; each is downloaded (or read from the archive) only once, when
+the entry does not hold it yet.
 
 The KeePass password is asked for; press Enter to use the master password.
 A new file is encrypted with ChaCha20 and Argon2d, at least as costly to
@@ -56,8 +58,8 @@ attack as the account's own key derivation. Reusing the master password on an
 existing file whose settings are weaker prints a warning. Existing files must
 be KDBX 4, with Argon2d or AES-KDF; the previous version is kept as .bak.
 
-Exit code 2 means the file was written but some items could not be decrypted:
-their entries were left as they were.`,
+Exit code 2 means the file was written but some items or attachments could
+not be decrypted or downloaded: their entries were left as they were.`,
 	Args: cobra.NoArgs,
 	RunE: runSync,
 }
@@ -80,6 +82,7 @@ func runSync(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	defer src.close()
 	to := cmp.Or(cfg.GetString("to"), src.kdbx)
 	opts := syncOptions{Group: cfg.GetString("group"), DryRun: cfg.GetBool("dry-run")}
 	return mirrorInto(to, src, opts, keepassPassword, cmd.OutOrStdout())
@@ -91,6 +94,8 @@ type source struct {
 	kdf    bwarchive.KDF // the account's key derivation
 	master string        // the master password
 	kdbx   string        // the KeePass file when --to is not given
+	file   func(itemID string, a vault.Attachment) ([]byte, error)
+	close  func() error
 }
 
 // loadVault decrypts the vault from the archive given by --from, else from
@@ -125,17 +130,53 @@ func loadVault(ctx context.Context) (*source, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &source{snap, v.KDF, pw, bwarchive.AccountName(v.Summary.Profile.Email, server.Name) + ".kdbx"}, nil
+	info := map[string]bwclient.AttachmentInfo{} // the download URLs of the sync response, as fallback
+	for _, a := range v.Summary.Attachments() {
+		info[a.CipherID+"/"+a.ID] = a
+	}
+	file := func(itemID string, att vault.Attachment) ([]byte, error) {
+		a, ok := info[itemID+"/"+att.ID]
+		if !ok {
+			a = bwclient.AttachmentInfo{CipherID: itemID, ID: att.ID}
+		}
+		slog.Debug("downloading attachment", "item", itemID, "attachment", att.ID)
+		f, err := client.DownloadAttachment(ctx, session, a)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			f.Close()
+			os.Remove(f.Name())
+		}()
+		enc, err := io.ReadAll(f)
+		if err != nil {
+			return nil, err
+		}
+		return openAttachment(enc, att)
+	}
+	if cfg.GetBool("dry-run") { // nothing is written: the content of what would be added does not matter
+		file = func(_ string, att vault.Attachment) ([]byte, error) { return []byte(att.ID), nil }
+	}
+	return &source{
+		snap: snap, kdf: v.KDF, master: pw,
+		kdbx: bwarchive.AccountName(v.Summary.Profile.Email, server.Name) + ".kdbx",
+		file: file, close: func() error { return nil },
+	}, nil
 }
 
 // archiveSource decrypts the vault in an archive. password returns the master
-// password of the archive's account.
-func archiveSource(path string, password func(email string) (string, error)) (*source, error) {
+// password of the archive's account. The archive stays open, to read the
+// attachments, until the source is closed.
+func archiveSource(path string, password func(email string) (string, error)) (_ *source, err error) {
 	a, err := bwarchive.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	defer a.Close()
+	defer func() {
+		if err != nil {
+			a.Close()
+		}
+	}()
 	if err := a.Verify(); err != nil {
 		return nil, err
 	}
@@ -147,7 +188,26 @@ func archiveSource(path string, password func(email string) (string, error)) (*s
 	if err != nil {
 		return nil, err
 	}
-	return &source{snap, a.Manifest.KDF, pw, besideArchive(path)}, nil
+	records := map[string]bwarchive.Attachment{}
+	for _, r := range a.Manifest.Attachments {
+		records[r.CipherID+"/"+r.AttachmentID] = r
+	}
+	file := func(itemID string, att vault.Attachment) ([]byte, error) {
+		rec, ok := records[itemID+"/"+att.ID]
+		switch {
+		case !ok:
+			return nil, errors.New("not in the archive")
+		case rec.Error == "skipped": // backup --no-attachments
+			return nil, keepass.ErrNoFile
+		case rec.Path == "":
+			return nil, fmt.Errorf("not in the archive (%s)", rec.Error)
+		}
+		return decryptAttachment(a, rec, att)
+	}
+	return &source{
+		snap: snap, kdf: a.Manifest.KDF, master: pw, kdbx: besideArchive(path),
+		file: file, close: a.Close,
+	}, nil
 }
 
 // besideArchive returns the archive's path with .kdbx in place of its
@@ -221,19 +281,22 @@ func mirrorInto(path string, src *source, opts syncOptions, password func(newFil
 		db = keepass.New(pw, keepass.Cost(src.kdf))
 	}
 
-	report, err := keepass.Mirror(db, src.snap, keepass.Options{Group: opts.Group})
+	report, err := keepass.Mirror(db, src.snap, keepass.Options{Group: opts.Group, File: src.file})
 	if err != nil {
 		return err
 	}
 	for _, msg := range report.Warnings {
 		slog.Warn(msg)
 	}
-	failed := 0
+	failed := len(src.snap.Failed) + len(report.Failed)
 	for _, f := range src.snap.Failed {
-		if f.Kind != vault.FailedAttachment { // attachments are not mirrored yet
-			slog.Warn("could not decrypt "+f.Kind, "id", f.ID, "reason", f.Reason)
-			failed++
-		}
+		slog.Warn("could not decrypt "+f.Kind, "id", f.ID, "reason", f.Reason)
+	}
+	for _, f := range report.Failed {
+		slog.Warn("could not mirror attachment; its entry keeps the copy it had, if any", "id", f.ID, "reason", f.Reason)
+	}
+	if report.MissingFiles > 0 {
+		slog.Info(fmt.Sprintf("%d attachment(s) are not in the archive (backed up with --no-attachments); their entries keep the copy they had, if any", report.MissingFiles))
 	}
 
 	switch {
@@ -258,7 +321,7 @@ func mirrorInto(path string, src *source, opts syncOptions, password func(newFil
 	}
 	fmt.Fprintln(w)
 	if failed > 0 {
-		return &exitError{code: exitPartial, err: fmt.Errorf("%d item(s), folder(s), shared folder(s) or shared vault(s) could not be decrypted; see the warnings above", failed)}
+		return &exitError{code: exitPartial, err: fmt.Errorf("%d item(s), folder(s), shared folder(s), shared vault(s) or attachment(s) could not be mirrored; see the warnings above", failed)}
 	}
 	return nil
 }

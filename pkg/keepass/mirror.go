@@ -3,6 +3,7 @@ package keepass
 import (
 	"cmp"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -33,8 +34,21 @@ type Options struct {
 	// Group names a group, directly under the database's root group, to hold
 	// the mirror. Empty: the mirror goes in the root group itself.
 	Group string
-	Now   func() time.Time // for tests; default time.Now
+	// File returns the decrypted content of an item's attachment. It is only
+	// called for attachments that the entry does not hold yet. Nil: none is
+	// loaded, as if File returned ErrNoFile.
+	File func(itemID string, a vault.Attachment) ([]byte, error)
+	Now  func() time.Time // for tests; default time.Now
 }
+
+// ErrNoFile, returned by Options.File, means the attachment's content is
+// missing as expected, as in a backup made without attachments: it is counted
+// in Report.MissingFiles instead of Report.Failed.
+var ErrNoFile = errors.New("the attachment's content is not available")
+
+// errNoKey stands for an attachment whose key did not decrypt: the snapshot
+// already lists it as a failure.
+var errNoKey = errors.New("no attachment key")
 
 // Action is what Mirror did to an entry.
 type Action string
@@ -61,6 +75,13 @@ type Report struct {
 	Changes  []Change
 	Warnings []string
 	Modified bool // the database changed, groups included
+
+	// Failed lists the attachments that could not be loaded. Their entry
+	// keeps the copy it held, if any.
+	Failed []vault.Failure
+	// MissingFiles counts the attachments Options.File had no content for
+	// (ErrNoFile).
+	MissingFiles int
 }
 
 // Mirror makes the database mirror the vault, in the database's root group or
@@ -85,8 +106,11 @@ func Mirror(db *kp.Database, snap *vault.Snapshot, opts Options) (*Report, error
 	if db.Content == nil || db.Content.Root == nil || len(db.Content.Root.Groups) == 0 {
 		return nil, errors.New("the database has no root group")
 	}
+	if db.Content.InnerHeader == nil {
+		return nil, errors.New("the database is not KDBX 4")
+	}
 	m := &mirror{
-		db: db, snap: snap, account: snap.UserID, group: opts.Group,
+		db: db, snap: snap, account: snap.UserID, group: opts.Group, file: opts.File,
 		now: time.Now, want: map[kp.UUID]wantGroup{},
 		report: &Report{Counts: map[Action]int{}},
 	}
@@ -111,8 +135,12 @@ type mirror struct {
 	snap    *vault.Snapshot
 	account string
 	group   string // opts.Group
+	file    func(itemID string, a vault.Attachment) ([]byte, error)
 	now     func() time.Time
 	report  *Report
+
+	sums  map[int]string // binary ID → SHA-256 of its content; nil until needed
+	bySum map[string]int // SHA-256 → binary ID
 
 	groups      []wantGroup // the groups the vault needs, parents first
 	want        map[kp.UUID]wantGroup
@@ -334,6 +362,9 @@ func (m *mirror) applyEntries() error {
 		}
 		group, recycle := m.placement(it)
 		loc, ok := index[it.ID]
+		if err := m.loadFiles(it, &want, loc.entry); err != nil {
+			return err
+		}
 		if !ok {
 			e := m.newEntry(it, want)
 			moves = append(moves, pending{e.UUID, &e, group, recycle})
@@ -480,10 +511,116 @@ func (m *mirror) newEntry(it vault.Item, c content) kp.Entry {
 	return e
 }
 
+// loadFiles gives the attachments in c their content: the copy in the
+// database when e, the item's entry if any, recorded it last time; else what
+// Options.File returns. An attachment that cannot be loaded is left out of c.
+func (m *mirror) loadFiles(it vault.Item, c *content, e *kp.Entry) error {
+	if len(c.files) == 0 {
+		return nil
+	}
+	known := map[string]string{} // attachment ID → SHA-256, as last written
+	if e != nil {
+		var records []fileRecord
+		if json.Unmarshal([]byte(customValue(e.CustomData, keyFiles)), &records) == nil {
+			for _, r := range records {
+				known[r.ID] = r.SHA256
+			}
+		}
+	}
+	var kept []file
+	var records []fileRecord
+	for _, f := range c.files {
+		if sum, ok := known[f.id]; ok && m.hasBinary(sum) {
+			f.sum = sum
+		} else {
+			data, err := m.loadFile(it, f.id)
+			if err != nil {
+				continue
+			}
+			f.sum, f.data = sha256Hex(data), data
+		}
+		kept = append(kept, f)
+		records = append(records, fileRecord{Name: f.name, ID: f.id, SHA256: f.sum})
+	}
+	c.files = kept
+	if len(records) == 0 {
+		return nil
+	}
+	js, err := marshal(records)
+	if err != nil {
+		return err
+	}
+	c.custom = append(c.custom, kp.CustomData{Key: keyFiles, Value: js})
+	return nil
+}
+
+// loadFile returns the content of an item's attachment, recording why when
+// it cannot.
+func (m *mirror) loadFile(it vault.Item, id string) ([]byte, error) {
+	i := slices.IndexFunc(it.Attachments, func(a vault.Attachment) bool { return a.ID == id })
+	if i < 0 {
+		return nil, errNoKey
+	}
+	if m.file == nil {
+		m.report.MissingFiles++
+		return nil, ErrNoFile
+	}
+	data, err := m.file(it.ID, it.Attachments[i])
+	switch {
+	case errors.Is(err, ErrNoFile):
+		m.report.MissingFiles++
+	case err != nil:
+		m.report.Failed = append(m.report.Failed, vault.Failure{Kind: vault.FailedAttachment, ID: it.ID + "/" + id, Reason: err.Error()})
+	}
+	return data, err
+}
+
+// indexBinaries hashes the content of every binary of the database, once.
+// KDBX 4 binaries hold their content as is: Binary.GetContentBytes would
+// first try to decode it as base64 (for KDBX 3.1), and alter a file whose
+// bytes happen to be valid base64.
+func (m *mirror) indexBinaries() {
+	if m.sums != nil {
+		return
+	}
+	m.sums, m.bySum = map[int]string{}, map[string]int{}
+	for _, b := range m.db.Content.InnerHeader.Binaries {
+		s := sha256Hex(b.Content)
+		m.sums[b.ID], m.bySum[s] = s, b.ID
+	}
+}
+
+func (m *mirror) hasBinary(sum string) bool {
+	m.indexBinaries()
+	_, ok := m.bySum[sum]
+	return ok
+}
+
+// binarySum returns the SHA-256 of a binary's content, by ID.
+func (m *mirror) binarySum(id int) string {
+	m.indexBinaries()
+	return m.sums[id]
+}
+
+// binary returns the ID of the binary holding f's content, adding one if
+// there is none.
+func (m *mirror) binary(f file) int {
+	m.indexBinaries()
+	if id, ok := m.bySum[f.sum]; ok {
+		return id
+	}
+	b := m.db.AddBinary(f.data)
+	if added := m.db.FindBinary(b.ID); added != nil {
+		added.MemoryProtection = 1 // as KeePassXC writes every attachment
+	}
+	m.sums[b.ID], m.bySum[f.sum] = f.sum, b.ID
+	return b.ID
+}
+
 // update gives e the content c, keeping its previous state in its history,
 // and reports whether it changed.
 func (m *mirror) update(e *kp.Entry, it vault.Item, c content) bool {
-	cur := entryContent(e).hash()
+	cur := entryContent(e, m.binarySum).hash()
 	stored := customValue(e.CustomData, keyHash)
 	if cur == c.hash() {
 		if stored != cur { // edited in KeePass, then the same way in Bitwarden
@@ -509,6 +646,10 @@ func (m *mirror) write(e *kp.Entry, it vault.Item, c content) {
 	e.CustomData = slices.DeleteFunc(e.CustomData, func(d kp.CustomData) bool { return strings.HasPrefix(d.Key, prefix) })
 	e.CustomData = append(e.CustomData, c.custom...)
 	e.CustomData = append(e.CustomData, kp.CustomData{Key: keyHash, Value: c.hash()})
+	e.Binaries = nil
+	for _, f := range c.files {
+		e.Binaries = append(e.Binaries, kp.NewBinaryReference(f.name, m.binary(f)))
+	}
 	e.Times.LastModificationTime = m.stamp(cmp.Or(it.RevisionDate, m.now()))
 }
 

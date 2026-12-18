@@ -1,13 +1,15 @@
 // Package keepass mirrors a decrypted Bitwarden vault into a KeePass (KDBX 4)
 // database.
 //
-// Each item becomes one entry. Its text values become KeePass fields; the
-// rest of the item (IDs, dates, field types, URI match rules...) is kept as
-// JSON in the entry's custom data, so the entry holds the whole item.
+// Each item becomes one entry. Its text values become KeePass fields and its
+// attachments KeePass attachments; the rest of the item (IDs, dates, field
+// types, URI match rules...) is kept as JSON in the entry's custom data, so
+// the entry holds the whole item.
 package keepass
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -30,6 +32,7 @@ const (
 	keyMapping = "bwbackup.mapping" // version of the mapping from items to entries
 	keyFields  = "bwbackup.fields"  // KeePass field → JSON pointer into the item
 	keyExtra   = "bwbackup.extra"   // the rest of the item, as JSON
+	keyFiles   = "bwbackup.files"   // the attachments: name, Bitwarden ID, SHA-256
 	keyHash    = "bwbackup.hash"    // hash of the entry as bwbackup last wrote it
 	keyGroup   = "bwbackup.group"   // on groups: what the group stands for
 	prefix     = "bwbackup."
@@ -44,11 +47,30 @@ const (
 )
 
 // content is the part of an entry that bwbackup owns: everything else (icon,
-// colors, auto-type, attachments, other custom data) is left alone.
+// colors, auto-type, other custom data) is left alone.
 type content struct {
 	values []kp.ValueData
 	tags   string
 	custom []kp.CustomData // bwbackup.* except the hash
+	files  []file
+}
+
+// file is an attachment of an entry.
+type file struct {
+	name string // its name in the entry, unique there
+	id   string // the Bitwarden attachment ID; "" when read from an entry
+	sum  string // SHA-256 of the content, hex
+	data []byte // the content, once loaded
+}
+
+// fileRecord describes an attachment in the bwbackup.files custom data. Its
+// sum lets later runs skip downloading an attachment the entry already
+// holds: Bitwarden never changes an attachment's content, only adds and
+// deletes attachments.
+type fileRecord struct {
+	Name   string `json:"name"`
+	ID     string `json:"id"`
+	SHA256 string `json:"sha256"`
 }
 
 // standardKeys are KeePass's own fields. They are always written, even empty,
@@ -178,6 +200,15 @@ func fromItem(it vault.Item) (content, error) {
 	for _, link := range links {
 		link()
 	}
+	var files []file
+	taken := map[string]bool{}
+	atts, _ := tree["attachments"].([]any) // stays in the extra data too
+	for _, a := range atts {
+		a, _ := a.(map[string]any)
+		id, _ := a["id"].(string)
+		name, _ := a["fileName"].(string)
+		files = append(files, file{name: uniqueName(cmp.Or(name, "attachment"), taken), id: id})
+	}
 
 	fieldsJSON, err := marshal(m.fields)
 	if err != nil {
@@ -203,7 +234,23 @@ func fromItem(it vault.Item) (content, error) {
 			{Key: keyFields, Value: fieldsJSON},
 			{Key: keyExtra, Value: extra},
 		},
+		files: files,
 	}, nil
+}
+
+// uniqueName returns name, or "name (2).ext", "name (3).ext"... if taken,
+// and marks it taken: KeePass keeps one attachment per name in an entry.
+func uniqueName(name string, taken map[string]bool) string {
+	stem, ext := name, ""
+	if i := strings.LastIndexByte(name, '.'); i > 0 {
+		stem, ext = name[:i], name[i:]
+	}
+	unique := name
+	for n := 2; taken[unique]; n++ {
+		unique = fmt.Sprintf("%s (%d)%s", stem, n, ext)
+	}
+	taken[unique] = true
+	return unique
 }
 
 // path locates a value in an item: object keys (string) and list indexes (int).
@@ -382,13 +429,17 @@ func otpURL(totp, name string) string {
 	return "otpauth://totp/" + url.PathEscape(name) + q + url.QueryEscape(secret)
 }
 
-// entryContent returns the part of e that bwbackup owns.
-func entryContent(e *kp.Entry) content {
+// entryContent returns the part of e that bwbackup owns. sum returns the
+// SHA-256 of a binary of the database, by ID.
+func entryContent(e *kp.Entry, sum func(id int) string) content {
 	c := content{values: e.Values, tags: e.Tags}
 	for _, d := range e.CustomData {
 		if strings.HasPrefix(d.Key, prefix) && d.Key != keyHash {
 			c.custom = append(c.custom, d)
 		}
+	}
+	for _, b := range e.Binaries {
+		c.files = append(c.files, file{name: b.Name, sum: sum(b.Value.ID)})
 	}
 	return c
 }
@@ -413,7 +464,19 @@ func (c content) hash() string {
 		put(d.Key)
 		put(d.Value)
 	}
+	files := slices.Clone(c.files) // none: the hash is as before attachments
+	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
+	for _, f := range files {
+		put("file")
+		put(f.name)
+		put(f.sum)
+	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 func sortedKeys(m map[string]any) []string {

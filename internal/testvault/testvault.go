@@ -71,6 +71,7 @@ type Attachment struct {
 	Content       []byte
 	NoKey         bool // legacy: encrypted with the item key instead of its own key
 	NotDownloaded bool // recorded in the archive as a failed download
+	Skipped       bool // recorded in the archive as skipped (backup --no-attachments)
 }
 
 var (
@@ -207,11 +208,15 @@ func (v *Vault) addItem(id string, it Item) {
 			"size": fmt.Sprint(len(a.Content)), "sizeName": fmt.Sprintf("%d Bytes", len(a.Content)), "url": "https://example.invalid/" + attID,
 		})
 		rec := bwarchive.Attachment{CipherID: id, AttachmentID: attID}
-		if a.NotDownloaded {
+		path := must(bwarchive.AttachmentPath(id, attID))
+		v.blobs[path] = EncryptBuffer(a.Content, ak)
+		switch {
+		case a.NotDownloaded:
 			rec.Error = "HTTP 404"
-		} else {
-			rec.Path = must(bwarchive.AttachmentPath(id, attID))
-			v.blobs[rec.Path] = EncryptBuffer(a.Content, ak)
+		case a.Skipped:
+			rec.Error = "skipped"
+		default:
+			rec.Path = path
 		}
 		v.attachments = append(v.attachments, rec)
 	}
@@ -219,6 +224,11 @@ func (v *Vault) addItem(id string, it Item) {
 		c["attachments"] = atts
 	}
 	v.ciphers = append(v.ciphers, c)
+}
+
+// Blob returns an attachment's encrypted content, as the server serves it.
+func (v *Vault) Blob(itemID, attachmentID string) []byte {
+	return v.blobs[must(bwarchive.AttachmentPath(itemID, attachmentID))]
 }
 
 // Tamper corrupts the MAC of an item's name, as an altered backup would be.

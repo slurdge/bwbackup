@@ -24,6 +24,7 @@ func TestRealArchiveSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer src.close()
 	kdbx := filepath.Join(t.TempDir(), "real.kdbx")
 	reuse := func(bool) (string, error) { return "", nil }
 	for _, want := range []string{"KeePass file written", "already up to date"} {
@@ -36,4 +37,6 @@ func TestRealArchiveSync(t *testing.T) {
 			t.Errorf("want %q", want)
 		}
 	}
+	n := checkFiles(t, kdbx, password, src)
+	t.Logf("%d attachment(s) checked", n)
 }

@@ -9,12 +9,17 @@ import (
 )
 
 // serverKeys are top-level keys that describe the server's view of an item
-// rather than its content: permissions, the encrypted item key, signed
-// attachment URLs, and "data", which repeats the item still encrypted.
+// rather than its content: permissions, the encrypted item key, and "data",
+// which repeats the item still encrypted.
 var serverKeys = []string{
 	"object", "edit", "viewPassword", "permissions", "organizationUseTotp",
-	"key", "attachments", "data",
+	"key", "data",
 }
+
+// attachmentServerKeys are the keys of an attachment that the server adds or
+// derives: the encrypted attachment key, the size as text, and the download
+// URL, which carries a token that changes at every sync.
+var attachmentServerKeys = []string{"object", "key", "sizeName", "url"}
 
 // repeatedKeys are keys that Vaultwarden repeats inside the type object
 // (login, card...) from the top level.
@@ -39,6 +44,14 @@ func (it Item) Canonical() (map[string]any, error) {
 
 	for _, k := range serverKeys {
 		delete(c, k)
+	}
+	atts, _ := c["attachments"].([]any)
+	for _, a := range atts {
+		if a, ok := a.(map[string]any); ok {
+			for _, k := range attachmentServerKeys {
+				delete(a, k)
+			}
+		}
 	}
 	if ids, ok := c["sharedFolderIds"]; ok { // the newer name of collectionIds
 		if l, _ := c["collectionIds"].([]any); len(l) == 0 {
