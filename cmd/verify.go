@@ -1,0 +1,175 @@
+package cmd
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/slurdge/bwbackup/config"
+	"github.com/slurdge/bwbackup/pkg/bwarchive"
+	"github.com/slurdge/bwbackup/pkg/bwcrypto"
+	"github.com/slurdge/bwbackup/pkg/vault"
+	"github.com/spf13/cobra"
+)
+
+var verifyCmd = &cobra.Command{
+	Use:   "verify FILE" + bwarchive.Extension,
+	Short: "Decrypt a backup archive and report what it holds, without showing any secret",
+	Long: `Check a backup archive: every file against its checksum, then every item,
+folder, collection and attachment by decrypting it with the master password
+the account had when the backup was taken. Only counts and failures are
+shown, never names or content.
+
+The master password is asked for, or read from BWBACKUP_MASTER_PASSWORD.
+
+Exit code 2 means some items or attachments could not be decrypted or are
+missing from the archive; 1 means the archive could not be read or the
+password is wrong.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return verifyFile(args[0], cmd.OutOrStdout(), func(email string) (string, error) {
+			if pw := config.Get().GetString("master-password"); pw != "" {
+				return pw, nil
+			}
+			return promptSecret("Master password of "+email, "BWBACKUP_MASTER_PASSWORD")
+		})
+	},
+}
+
+func init() {
+	rootCmd.AddCommand(verifyCmd)
+}
+
+// verifyFile checks the archive at path and writes a report to w. password
+// returns the master password of the archive's account.
+func verifyFile(path string, w io.Writer, password func(email string) (string, error)) error {
+	a, err := bwarchive.Open(path)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	if err := a.Verify(); err != nil {
+		return err
+	}
+	pw, err := password(a.Manifest.Email)
+	if err != nil {
+		return err
+	}
+	snap, err := bwcrypto.UnlockArchive(a, pw)
+	if err != nil {
+		return err
+	}
+
+	m := a.Manifest
+	var problems []string
+	for _, f := range snap.Failed {
+		problems = append(problems, fmt.Sprintf("%s %s: %s", f.Kind, f.ID, f.Reason))
+	}
+	attOK, attSkipped := verifyAttachments(a, snap, &problems)
+
+	var active, trashed, archived int
+	byType := map[vault.ItemType]int{}
+	for _, it := range snap.Items {
+		byType[it.Type]++
+		switch {
+		case it.Trashed():
+			trashed++
+		case it.Archived():
+			archived++
+		default:
+			active++
+		}
+	}
+	types := make([]vault.ItemType, 0, len(byType))
+	for t := range byType {
+		types = append(types, t)
+	}
+	slices.Sort(types)
+	var kinds []string
+	for _, t := range types {
+		kinds = append(kinds, fmt.Sprintf("%s %d", t, byType[t]))
+	}
+
+	row := func(label, format string, args ...any) {
+		fmt.Fprintf(w, "%-15s"+format+"\n", append([]any{label}, args...)...)
+	}
+	row("Archive", "%s", path)
+	row("Backup of", "%s on %s, %s", m.Email, m.Server.Name, m.CreatedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
+	row("Checksums", "OK (%d files)", len(m.Files))
+	row("Items", "%d decrypted: %d active, %d in trash, %d archived", len(snap.Items), active, trashed, archived)
+	if len(kinds) > 0 {
+		row("", "%s", strings.Join(kinds, ", "))
+	}
+	row("Folders", "%d", len(snap.Folders))
+	row("Organizations", "%d", len(snap.Organizations))
+	row("Collections", "%d", len(snap.Collections))
+	attachments := fmt.Sprintf("%d of %d decrypted", attOK, len(m.Attachments))
+	if attSkipped > 0 {
+		attachments += fmt.Sprintf(", %d skipped at backup time", attSkipped)
+	}
+	row("Attachments", "%s", attachments)
+	if len(problems) == 0 {
+		row("Problems", "none")
+		return nil
+	}
+	row("Problems", "%d", len(problems))
+	for _, p := range problems {
+		fmt.Fprintln(w, "  "+p)
+	}
+	return &exitError{code: exitPartial, err: fmt.Errorf("%d problem(s) found; see the list above", len(problems))}
+}
+
+// verifyAttachments decrypts every attachment stored in the archive, adding
+// a problem for each one that is missing or does not decrypt. Attachments of
+// items that already failed are not reported twice.
+func verifyAttachments(a *bwarchive.Archive, snap *vault.Snapshot, problems *[]string) (ok, skipped int) {
+	keys := map[string]vault.Attachment{}
+	for _, it := range snap.Items {
+		for _, att := range it.Attachments {
+			keys[it.ID+"/"+att.ID] = att
+		}
+	}
+	reported := map[string]bool{}
+	for _, f := range snap.Failed {
+		reported[f.ID] = true
+	}
+	for _, rec := range a.Manifest.Attachments {
+		id := rec.CipherID + "/" + rec.AttachmentID
+		switch {
+		case rec.Error == "skipped":
+			skipped++
+			continue
+		case rec.Path == "":
+			*problems = append(*problems, fmt.Sprintf("attachment %s: not in the archive (%s)", id, rec.Error))
+			continue
+		case reported[rec.CipherID] || reported[id]:
+			continue
+		}
+		att, found := keys[id]
+		if !found {
+			*problems = append(*problems, fmt.Sprintf("attachment %s: its item does not list it", id))
+			continue
+		}
+		err := decryptAttachment(a, rec, att)
+		if err != nil {
+			*problems = append(*problems, fmt.Sprintf("attachment %s: %v", id, err))
+			continue
+		}
+		ok++
+	}
+	return ok, skipped
+}
+
+func decryptAttachment(a *bwarchive.Archive, rec bwarchive.Attachment, att vault.Attachment) error {
+	enc, err := a.ReadAttachment(rec.CipherID, rec.AttachmentID)
+	if err != nil {
+		return err
+	}
+	k, err := bwcrypto.NewSymmetricKey(att.Key)
+	if err != nil {
+		return err
+	}
+	_, err = bwcrypto.DecryptBuffer(enc, k)
+	return err
+}

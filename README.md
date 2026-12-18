@@ -6,7 +6,7 @@ self-hosted Bitwarden server), and mirror it into a KeePass database.
 | Command  | What it does                                                    | Status  |
 |----------|-----------------------------------------------------------------|---------|
 | `backup` | Save the vault, still encrypted, into a `.bwbak.zip` archive    | ready   |
-| `verify` | Check that an archive decrypts with the master password         | planned |
+| `verify` | Check that an archive decrypts with the master password         | ready   |
 | `sync`   | Mirror the vault into a KeePass (`.kdbx`) file                  | planned |
 
 ## Encrypted backups
@@ -72,6 +72,33 @@ bwbackup keeps a random device identifier in your configuration directory
 
 Exit codes: `0` success, `1` failure, `2` archive written but some
 attachments are missing.
+
+## Checking an archive
+
+```console
+$ bwbackup verify me@example.com@bitwarden.eu-20261218-143005.bwbak.zip
+Master password of me@example.com:
+Archive        me@example.com@bitwarden.eu-20261218-143005.bwbak.zip
+Backup of      me@example.com on bitwarden.eu, 2026-12-18 14:30:05 UTC
+Checksums      OK (10 files)
+Items          412 decrypted: 405 active, 7 in trash, 0 archived
+               login 380, secure note 20, card 6, identity 6
+Folders        23
+Organizations  1
+Collections    4
+Attachments    7 of 7 decrypted
+Problems       none
+```
+
+`verify` works offline. It checks every file against its checksum, then
+decrypts every item, folder, collection and attachment, including items in
+the trash and item types it does not know yet. It shows counts and problems,
+never names or content. The master password is asked for, or read from
+`BWBACKUP_MASTER_PASSWORD`.
+
+Exit codes: `0` everything decrypted, `1` unreadable archive or wrong
+password, `2` some items or attachments could not be decrypted or are missing.
+Accounts that use Bitwarden's newer encryption format are not supported yet.
 
 ## Building
 

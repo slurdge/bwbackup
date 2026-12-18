@@ -31,7 +31,8 @@ func promptLine(label, hint string) (string, error) {
 	return line, nil
 }
 
-// promptSecret asks for a hidden value.
+// promptSecret asks for a hidden value. It is returned as typed, spaces
+// included: a master password may start or end with one.
 func promptSecret(label, hint string) (string, error) {
 	if !interactive() {
 		return "", fmt.Errorf("%s is required (%s)", label, hint)
@@ -42,8 +43,8 @@ func promptSecret(label, hint string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s := strings.TrimSpace(string(b))
-	if s == "" {
+	s := string(b)
+	if strings.TrimSpace(s) == "" {
 		return "", errors.New(label + " is required")
 	}
 	return s, nil

@@ -49,6 +49,12 @@ type KDF struct {
 	Parallelism *int `json:"parallelism,omitempty"` // Argon2id
 }
 
+// KDF types.
+const (
+	KDFPBKDF2   = 0
+	KDFArgon2id = 1
+)
+
 // Salt sources recorded in Manifest.SaltSource.
 const (
 	SaltFromEmail  = "email"  // normalized email, the historical default
