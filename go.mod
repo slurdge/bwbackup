@@ -8,6 +8,7 @@ require (
 	github.com/spf13/viper v1.21.0
 	github.com/tobischo/gokeepasslib/v3 v3.7.1
 	golang.org/x/crypto v0.62.0
+	golang.org/x/image v0.49.0
 	golang.org/x/term v0.49.0
 )
 

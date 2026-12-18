@@ -35,6 +35,7 @@ const (
 	keyFiles   = "bwbackup.files"   // the attachments: name, Bitwarden ID, SHA-256
 	keyHash    = "bwbackup.hash"    // hash of the entry as bwbackup last wrote it
 	keyGroup   = "bwbackup.group"   // on groups: what the group stands for
+	keyIcon    = "bwbackup.icon"    // the host whose icon was asked for; not hashed
 	prefix     = "bwbackup."
 
 	mappingVersion = "1"
@@ -47,7 +48,8 @@ const (
 )
 
 // content is the part of an entry that bwbackup owns: everything else (icon,
-// colors, auto-type, other custom data) is left alone.
+// colors, auto-type, other custom data) is left alone by updates. The icon
+// has its own pass (applyIcons).
 type content struct {
 	values []kp.ValueData
 	tags   string
@@ -434,7 +436,7 @@ func otpURL(totp, name string) string {
 func entryContent(e *kp.Entry, sum func(id int) string) content {
 	c := content{values: e.Values, tags: e.Tags}
 	for _, d := range e.CustomData {
-		if strings.HasPrefix(d.Key, prefix) && d.Key != keyHash {
+		if strings.HasPrefix(d.Key, prefix) && d.Key != keyHash && d.Key != keyIcon {
 			c.custom = append(c.custom, d)
 		}
 	}

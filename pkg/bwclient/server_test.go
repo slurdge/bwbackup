@@ -31,6 +31,19 @@ func TestParseServer(t *testing.T) {
 			t.Errorf("ParseServer(%q) = %+v, want %s %s %s", tt.in, s, tt.name, tt.identity, tt.api)
 		}
 	}
+	for in, want := range map[string][2]string{
+		"us":                          {"https://icons.bitwarden.net", "vault.bitwarden.com"},
+		"eu":                          {"https://icons.bitwarden.eu", "vault.bitwarden.eu"},
+		"https://Example.com:8443/vw": {"https://Example.com:8443/vw/icons", "example.com"},
+	} {
+		s, _ := ParseServer(in)
+		if got := [2]string{s.IconsURL, s.WebVaultHost}; got != want {
+			t.Errorf("ParseServer(%q) icons = %v, want %v", in, got, want)
+		}
+		if back := ServerOf(s.archiveInfo()); back != s {
+			t.Errorf("ServerOf(archive of %q) = %+v, want %+v", in, back, s)
+		}
+	}
 	for _, bad := range []string{"ftp://example.com", "https://"} {
 		if _, err := ParseServer(bad); err == nil {
 			t.Errorf("ParseServer(%q) accepted", bad)

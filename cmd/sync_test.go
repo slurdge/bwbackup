@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/slurdge/bwbackup/internal/testvault"
+	"github.com/slurdge/bwbackup/pkg/bwclient"
 	"github.com/slurdge/bwbackup/pkg/keepass"
 	"github.com/slurdge/bwbackup/pkg/vault"
 	kp "github.com/tobischo/gokeepasslib/v3"
@@ -20,7 +22,7 @@ func syncArchive(t *testing.T) (*source, *testvault.Vault) {
 	v := testvault.New("me@example.com", "master")
 	folder := v.AddFolder("Work")
 	v.AddItem(testvault.Item{Type: vault.Login, Name: "Site", FolderID: folder, Content: map[string]any{
-		"login": map[string]any{"username": "me", "password": "pw"},
+		"login": map[string]any{"username": "me", "password": "pw", "uris": []any{map[string]any{"uri": "https://site.example", "match": nil}}},
 	}, Attachments: []testvault.Attachment{{FileName: "recovery.txt", Content: []byte("codes")}}})
 	v.AddItem(testvault.Item{Type: vault.SecureNote, Name: "Old", Trashed: true})
 	return openArchive(t, v), v
@@ -174,13 +176,14 @@ func TestSyncDryRun(t *testing.T) {
 	kdbx := filepath.Join(t.TempDir(), "v.kdbx")
 	never := func(bool) (string, error) { return "", errors.New("no password needed for a dry run") }
 	var out strings.Builder
-	if err := mirrorInto(kdbx, src, syncOptions{DryRun: true}, never, &out); err != nil {
+	opts := syncOptions{DryRun: true, Icons: iconFetcher(context.Background(), bwclient.CloudUS, true)} // fetches nothing
+	if err := mirrorInto(kdbx, src, opts, never, &out); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(kdbx); err == nil {
 		t.Error("a dry run wrote the file")
 	}
-	for _, want := range []string{"Dry run, nothing written", "  created   Site\n", "  created   Old\n", "2 created"} {
+	for _, want := range []string{"Dry run, nothing written", "  created   Site\n", "  created   Old\n", "2 created", "1 website icon(s) to fetch"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/slurdge/bwbackup/pkg/favicon"
 	"github.com/slurdge/bwbackup/pkg/vault"
 	kp "github.com/tobischo/gokeepasslib/v3"
 	w "github.com/tobischo/gokeepasslib/v3/wrappers"
@@ -38,7 +39,15 @@ type Options struct {
 	// called for attachments that the entry does not hold yet. Nil: none is
 	// loaded, as if File returned ErrNoFile.
 	File func(itemID string, a vault.Attachment) ([]byte, error)
-	Now  func() time.Time // for tests; default time.Now
+	// Icons fetches the website icons of hosts. Nil: icons are left as they
+	// are. Hosts with no icon get favicon.ErrNoIcon.
+	Icons func(hosts []string) map[string]favicon.Result
+	// IconRefresh says which icons to fetch again.
+	IconRefresh IconRefresh
+	// ServerHost is the host whose icon the mirror's group gets (the web
+	// vault's), in place of the padlock.
+	ServerHost string
+	Now        func() time.Time // for tests; default time.Now
 }
 
 // ErrNoFile, returned by Options.File, means the attachment's content is
@@ -82,6 +91,14 @@ type Report struct {
 	// MissingFiles counts the attachments Options.File had no content for
 	// (ErrNoFile).
 	MissingFiles int
+	Icons        IconReport
+}
+
+// IconReport sums up the website icons Mirror fetched.
+type IconReport struct {
+	Fetched int     // hosts with an icon
+	None    int     // hosts without one
+	Failed  []error // hosts that could not be asked: asked again next run
 }
 
 // Mirror makes the database mirror the vault, in the database's root group or
@@ -111,6 +128,8 @@ func Mirror(db *kp.Database, snap *vault.Snapshot, opts Options) (*Report, error
 	}
 	m := &mirror{
 		db: db, snap: snap, account: snap.UserID, group: opts.Group, file: opts.File,
+		icons: opts.Icons, refresh: opts.IconRefresh, serverHost: opts.ServerHost,
+		hosts: map[string]string{}, created: map[string]bool{},
 		now: time.Now, want: map[kp.UUID]wantGroup{},
 		report: &Report{Counts: map[Action]int{}},
 	}
@@ -124,6 +143,7 @@ func Mirror(db *kp.Database, snap *vault.Snapshot, opts Options) (*Report, error
 	if err := m.applyEntries(); err != nil {
 		return nil, err
 	}
+	m.applyIcons()
 	if err := m.recycleStaleGroups(); err != nil {
 		return nil, err
 	}
@@ -138,6 +158,12 @@ type mirror struct {
 	file    func(itemID string, a vault.Attachment) ([]byte, error)
 	now     func() time.Time
 	report  *Report
+
+	icons      func(hosts []string) map[string]favicon.Result
+	refresh    IconRefresh
+	serverHost string
+	hosts      map[string]string // item ID → the host of its icon, for the items mirrored
+	created    map[string]bool   // item ID → its entry was created in this run
 
 	sums  map[int]string // binary ID → SHA-256 of its content; nil until needed
 	bySum map[string]int // SHA-256 → binary ID
@@ -361,6 +387,7 @@ func (m *mirror) applyEntries() error {
 			continue
 		}
 		group, recycle := m.placement(it)
+		m.hosts[it.ID] = iconHost(it)
 		loc, ok := index[it.ID]
 		if err := m.loadFiles(it, &want, loc.entry); err != nil {
 			return err
@@ -368,6 +395,7 @@ func (m *mirror) applyEntries() error {
 		if !ok {
 			e := m.newEntry(it, want)
 			moves = append(moves, pending{e.UUID, &e, group, recycle})
+			m.created[it.ID] = true
 			m.count(Created, it.Name)
 			continue
 		}
@@ -643,7 +671,7 @@ func (m *mirror) update(e *kp.Entry, it vault.Item, c content) bool {
 func (m *mirror) write(e *kp.Entry, it vault.Item, c content) {
 	e.Values = slices.Clone(c.values)
 	e.Tags = c.tags
-	e.CustomData = slices.DeleteFunc(e.CustomData, func(d kp.CustomData) bool { return strings.HasPrefix(d.Key, prefix) })
+	e.CustomData = slices.DeleteFunc(e.CustomData, func(d kp.CustomData) bool { return strings.HasPrefix(d.Key, prefix) && d.Key != keyIcon })
 	e.CustomData = append(e.CustomData, c.custom...)
 	e.CustomData = append(e.CustomData, kp.CustomData{Key: keyHash, Value: c.hash()})
 	e.Binaries = nil

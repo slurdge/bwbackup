@@ -13,19 +13,30 @@ type Server struct {
 	Name        string // short name used in archive file names
 	IdentityURL string // no trailing slash
 	APIURL      string // no trailing slash
+	// IconsURL serves website icons at <IconsURL>/<host>/icon.png.
+	IconsURL string
+	// WebVaultHost is the host name of the web vault, whose own icon stands
+	// for the server.
+	WebVaultHost string
 }
 
 var (
 	// CloudUS is bitwarden.com.
-	CloudUS = Server{Name: "bitwarden.com", IdentityURL: "https://identity.bitwarden.com", APIURL: "https://api.bitwarden.com"}
+	CloudUS = Server{Name: "bitwarden.com", IdentityURL: "https://identity.bitwarden.com", APIURL: "https://api.bitwarden.com",
+		IconsURL: "https://icons.bitwarden.net", WebVaultHost: "vault.bitwarden.com"}
 	// CloudEU is bitwarden.eu.
-	CloudEU = Server{Name: "bitwarden.eu", IdentityURL: "https://identity.bitwarden.eu", APIURL: "https://api.bitwarden.eu"}
+	CloudEU = Server{Name: "bitwarden.eu", IdentityURL: "https://identity.bitwarden.eu", APIURL: "https://api.bitwarden.eu",
+		IconsURL: "https://icons.bitwarden.eu", WebVaultHost: "vault.bitwarden.eu"}
 )
+
+// The endpoints above are those of bitwarden/clients
+// (libs/common/src/platform/services/default-environment.service.ts); a
+// self-hosted server serves icons at <base>/icons, as Vaultwarden does.
 
 // ParseServer turns a --server value into endpoints. It accepts "us" (or an
 // empty string), "eu", a cloud host name such as vault.bitwarden.com, or the
 // base URL of a self-hosted server (Vaultwarden or Bitwarden), whose endpoints
-// are then <base>/identity and <base>/api.
+// are then <base>/identity, <base>/api and <base>/icons.
 func ParseServer(s string) (Server, error) {
 	s = strings.TrimSpace(s)
 	switch strings.ToLower(s) {
@@ -52,10 +63,29 @@ func ParseServer(s string) (Server, error) {
 	}
 	base := strings.TrimRight(u.Scheme+"://"+u.Host+u.Path, "/")
 	return Server{
-		Name:        strings.ReplaceAll(strings.ToLower(u.Host), ":", "_"),
-		IdentityURL: base + "/identity",
-		APIURL:      base + "/api",
+		Name:         strings.ReplaceAll(strings.ToLower(u.Host), ":", "_"),
+		IdentityURL:  base + "/identity",
+		APIURL:       base + "/api",
+		IconsURL:     base + "/icons",
+		WebVaultHost: strings.ToLower(u.Hostname()),
 	}, nil
+}
+
+// ServerOf returns the server a backup was taken from, as recorded in its
+// archive.
+func ServerOf(s bwarchive.Server) Server {
+	switch s.Name {
+	case CloudUS.Name:
+		return CloudUS
+	case CloudEU.Name:
+		return CloudEU
+	}
+	base := strings.TrimSuffix(s.APIURL, "/api")
+	host := ""
+	if u, err := url.Parse(base); err == nil {
+		host = strings.ToLower(u.Hostname())
+	}
+	return Server{Name: s.Name, IdentityURL: s.IdentityURL, APIURL: s.APIURL, IconsURL: base + "/icons", WebVaultHost: host}
 }
 
 func (s Server) archiveInfo() bwarchive.Server {

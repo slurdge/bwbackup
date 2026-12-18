@@ -16,6 +16,7 @@ import (
 	"github.com/slurdge/bwbackup/pkg/bwarchive"
 	"github.com/slurdge/bwbackup/pkg/bwclient"
 	"github.com/slurdge/bwbackup/pkg/bwcrypto"
+	"github.com/slurdge/bwbackup/pkg/favicon"
 	"github.com/slurdge/bwbackup/pkg/keepass"
 	"github.com/slurdge/bwbackup/pkg/vault"
 	"github.com/slurdge/bwbackup/version"
@@ -52,6 +53,15 @@ items are tagged "Favorite" and "Archived". Attachments become the entry's
 attachments; each is downloaded (or read from the archive) only once, when
 the entry does not hold it yet.
 
+Login entries get the website icon Bitwarden shows for their first URI, and
+the mirror's group the server's own icon, from the server's icons service
+(icons.bitwarden.net, icons.bitwarden.eu, or <server>/icons). Like
+Bitwarden's "Show website icons", this tells that service the host name of
+every website in the vault; --no-icons turns it off. Each host is asked once:
+an icon in the file is kept, and so is the answer that a site has none
+(--fetch-missing asks those again, --refetch-all every host). An icon chosen
+in KeePass is left alone.
+
 The KeePass password is asked for; press Enter to use the master password.
 A new file is encrypted with ChaCha20 and Argon2d, at least as costly to
 attack as the account's own key derivation. Reusing the master password on an
@@ -73,6 +83,10 @@ func init() {
 	f.String("email", "", "log in with this email and the master password, ignoring --client-id")
 	f.String("group", "", "put the mirror in this group instead of at the top level of the file")
 	f.Bool("dry-run", false, "show what would change, without writing anything")
+	f.Bool("no-icons", false, "fetch no website icons (icons already in the file are kept)")
+	f.Bool("fetch-missing", false, "also ask again for the websites that had no icon")
+	f.Bool("refetch-all", false, "fetch every website icon again (slow: one request per website)")
+	syncCmd.MarkFlagsMutuallyExclusive("no-icons", "fetch-missing", "refetch-all")
 	rootCmd.AddCommand(syncCmd)
 }
 
@@ -85,7 +99,36 @@ func runSync(cmd *cobra.Command, _ []string) error {
 	defer src.close()
 	to := cmp.Or(cfg.GetString("to"), src.kdbx)
 	opts := syncOptions{Group: cfg.GetString("group"), DryRun: cfg.GetBool("dry-run")}
+	switch {
+	case cfg.GetBool("refetch-all"):
+		opts.IconRefresh = keepass.IconsAll
+		slog.Warn("--refetch-all fetches the icon of every website in the vault again: this is slow")
+	case cfg.GetBool("fetch-missing"):
+		opts.IconRefresh = keepass.IconsMissing
+	}
+	if !cfg.GetBool("no-icons") {
+		opts.Icons = iconFetcher(cmd.Context(), src.server, opts.DryRun)
+	}
 	return mirrorInto(to, src, opts, keepassPassword, cmd.OutOrStdout())
+}
+
+// iconFetcher fetches website icons from the server's icons service. In a dry
+// run, it fetches none and gives every host a stand-in.
+func iconFetcher(ctx context.Context, server bwclient.Server, dryRun bool) func(hosts []string) map[string]favicon.Result {
+	if dryRun {
+		return func(hosts []string) map[string]favicon.Result {
+			out := map[string]favicon.Result{}
+			for _, h := range hosts {
+				out[h] = favicon.Result{PNG: []byte(h)}
+			}
+			return out
+		}
+	}
+	f := favicon.Fetcher{BaseURL: server.IconsURL, UserAgent: "bwbackup/" + version.Version}
+	return func(hosts []string) map[string]favicon.Result {
+		slog.Info(fmt.Sprintf("fetching %d website icon(s) from %s", len(hosts), f.BaseURL))
+		return f.FetchAll(ctx, hosts)
+	}
 }
 
 // source is a decrypted vault and what decrypted it.
@@ -94,6 +137,7 @@ type source struct {
 	kdf    bwarchive.KDF // the account's key derivation
 	master string        // the master password
 	kdbx   string        // the KeePass file when --to is not given
+	server bwclient.Server
 	file   func(itemID string, a vault.Attachment) ([]byte, error)
 	close  func() error
 }
@@ -158,7 +202,7 @@ func loadVault(ctx context.Context) (*source, error) {
 		file = func(_ string, att vault.Attachment) ([]byte, error) { return []byte(att.ID), nil }
 	}
 	return &source{
-		snap: snap, kdf: v.KDF, master: pw,
+		snap: snap, kdf: v.KDF, master: pw, server: server,
 		kdbx: bwarchive.AccountName(v.Summary.Profile.Email, server.Name) + ".kdbx",
 		file: file, close: func() error { return nil },
 	}, nil
@@ -206,7 +250,7 @@ func archiveSource(path string, password func(email string) (string, error)) (_ 
 	}
 	return &source{
 		snap: snap, kdf: a.Manifest.KDF, master: pw, kdbx: besideArchive(path),
-		file: file, close: a.Close,
+		server: bwclient.ServerOf(a.Manifest.Server), file: file, close: a.Close,
 	}, nil
 }
 
@@ -240,6 +284,9 @@ func keepassPassword(newFile bool) (string, error) {
 type syncOptions struct {
 	Group  string
 	DryRun bool
+	// Icons fetches website icons; nil: none are.
+	Icons       func(hosts []string) map[string]favicon.Result
+	IconRefresh keepass.IconRefresh
 }
 
 // mirrorInto mirrors src into the KeePass file at path and writes a report to
@@ -281,7 +328,10 @@ func mirrorInto(path string, src *source, opts syncOptions, password func(newFil
 		db = keepass.New(pw, keepass.Cost(src.kdf))
 	}
 
-	report, err := keepass.Mirror(db, src.snap, keepass.Options{Group: opts.Group, File: src.file})
+	report, err := keepass.Mirror(db, src.snap, keepass.Options{
+		Group: opts.Group, File: src.file,
+		Icons: opts.Icons, IconRefresh: opts.IconRefresh, ServerHost: src.server.WebVaultHost,
+	})
 	if err != nil {
 		return err
 	}
@@ -294,6 +344,9 @@ func mirrorInto(path string, src *source, opts syncOptions, password func(newFil
 	}
 	for _, f := range report.Failed {
 		slog.Warn("could not mirror attachment; its entry keeps the copy it had, if any", "id", f.ID, "reason", f.Reason)
+	}
+	if n := len(report.Icons.Failed); n > 0 {
+		slog.Warn(fmt.Sprintf("%d website icon(s) could not be fetched; they will be asked for again next run", n), "first", report.Icons.Failed[0])
 	}
 	if report.MissingFiles > 0 {
 		slog.Info(fmt.Sprintf("%d attachment(s) are not in the archive (backed up with --no-attachments); their entries keep the copy they had, if any", report.MissingFiles))
@@ -320,6 +373,12 @@ func mirrorInto(path string, src *source, opts syncOptions, password func(newFil
 		fmt.Fprintf(w, ", %d skipped", n[keepass.Skipped])
 	}
 	fmt.Fprintln(w)
+	switch ic := report.Icons; {
+	case opts.DryRun && ic.Fetched > 0:
+		fmt.Fprintf(w, "  %d website icon(s) to fetch\n", ic.Fetched)
+	case ic.Fetched+ic.None > 0:
+		fmt.Fprintf(w, "  %d website icon(s) fetched, %d website(s) without one\n", ic.Fetched, ic.None)
+	}
 	if failed > 0 {
 		return &exitError{code: exitPartial, err: fmt.Errorf("%d item(s), folder(s), shared folder(s), shared vault(s) or attachment(s) could not be mirrored; see the warnings above", failed)}
 	}

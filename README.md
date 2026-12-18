@@ -127,12 +127,14 @@ Master password:
 KeePass password (Enter to use the master password):
 KeePass file written: me@example.com@eu.kdbx
   412 created, 0 updated, 0 moved, 0 recycled, 0 unchanged
+  296 website icon(s) fetched, 12 website(s) without one
 ```
 
 `sync` decrypts the vault and mirrors it into a KeePass file, created if
 needed. The vault comes from the server (logging in as `backup` does; nothing
-else is written) or, with `--from`, from a backup archive, offline. Run it
-again at any time: only what changed in Bitwarden changes in the file.
+else is written) or, with `--from`, from a backup archive, offline but for
+website icons (see below). Run it again at any time: only what changed in
+Bitwarden changes in the file.
 
 The file is `--to`. By default it is `<email>@<server>.kdbx` in the current
 directory (the name `backup` gives its archives, without the time), or, with
@@ -167,17 +169,33 @@ failed download, or missing from an archive made with `--no-attachments`)
 leaves the entry with the copy it had, if any. KeePass keeps the whole file in
 memory, attachments included.
 
+**Website icons.** Login entries get the icon Bitwarden shows for their first
+URI, and the mirror's group gets the server's own icon. They come from the
+server's icons service: `icons.bitwarden.net`, `icons.bitwarden.eu`, or
+`<server>/icons` on a self-hosted server. As with Bitwarden's "Show website
+icons" setting, that service learns the host name of every website in your
+vault, even for a `--from` run; `--no-icons` turns it off. Each website is
+asked for only once: an icon in the file is kept, and so is the answer that a
+website has none. `--fetch-missing` asks those again, and `--refetch-all`
+asks every website again (slow). A website that could not be reached (offline,
+say) is asked again next run. Icons are scaled down to 64 pixels at most and
+stored once, however many entries share them. An icon you choose in KeePass is
+left alone, and changing an icon adds nothing to the entry's history.
+
 When an item changes, its entry keeps the previous version in its history.
 Edits made in KeePass to mirrored entries, attachments included, are undone
 on the next run (a warning names them, and the edit stays in the history);
 entries and groups you add yourself are left alone.
 
-| Flag           | What it does                                              |
-|----------------|-----------------------------------------------------------|
-| `--from`       | read the vault from this archive instead of the server    |
-| `--to`         | the KeePass file to create or update (default above)      |
-| `--group`      | put the mirror in this group instead of at the top level  |
-| `--dry-run`    | list what would change, without writing anything          |
+| Flag              | What it does                                             |
+|-------------------|----------------------------------------------------------|
+| `--from`          | read the vault from this archive instead of the server   |
+| `--to`            | the KeePass file to create or update (default above)     |
+| `--group`         | put the mirror in this group instead of at the top level |
+| `--dry-run`       | list what would change, without writing anything         |
+| `--no-icons`      | fetch no website icons (those in the file are kept)      |
+| `--fetch-missing` | also ask again for websites that had no icon             |
+| `--refetch-all`   | fetch every website icon again (slow)                    |
 
 `--server`, `--client-id` and `--email` work as for `backup`.
 
