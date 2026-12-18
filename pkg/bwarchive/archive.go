@@ -122,11 +122,16 @@ func AttachmentPath(cipherID, attachmentID string) (string, error) {
 }
 
 // FileName returns the conventional archive name,
-// <email>@<server>-<YYYYMMDD-HHMMSS> followed by Extension, in UTC. Characters
-// that are invalid in Windows file names are replaced by '_'.
+// <email>@<server>-<YYYYMMDD-HHMMSS> followed by Extension, in UTC.
 func FileName(email, server string, t time.Time) string {
-	return sanitize(strings.ToLower(strings.TrimSpace(email))) + "@" + sanitize(server) +
-		"-" + t.UTC().Format("20060102-150405") + Extension
+	return AccountName(email, server) + "-" + t.UTC().Format("20060102-150405") + Extension
+}
+
+// AccountName returns <email>@<server>, the start of the conventional file
+// names. Characters that are invalid in Windows file names are replaced by
+// '_'.
+func AccountName(email, server string) string {
+	return sanitize(strings.ToLower(strings.TrimSpace(email))) + "@" + sanitize(server)
 }
 
 func sanitize(s string) string {

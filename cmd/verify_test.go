@@ -54,7 +54,7 @@ func TestVerifyClean(t *testing.T) {
 		"Checksums      OK (2 files)\n",
 		"Items          3 decrypted: 2 active, 1 in trash, 0 archived\n",
 		"               login 2, passport 1\n",
-		"Folders        1\n", "Organizations  1\n", "Collections    1\n",
+		"Folders        1\n", "Shared vaults  1\n", "Shared folders 1\n",
 		"Attachments    1 of 1 decrypted\n",
 		"Problems       none\n",
 	} {

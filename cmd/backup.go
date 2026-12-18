@@ -36,10 +36,10 @@ Settings can come from flags or environment variables:
   --client-id   BWBACKUP_CLIENT_ID        starts with "user."
                 BWBACKUP_CLIENT_SECRET    asked for if not set
   --email       BWBACKUP_EMAIL            takes precedence over the client id
-                BWBACKUP_MASTER_PASSWORD  asked for if not set
   --output-dir  BWBACKUP_OUTPUT_DIR
-The secret and the master password have no flag, to keep them out of the
-process list. Other missing values are asked for when running in a terminal.
+The secret has no flag, to keep it out of the process list. The master
+password is only ever typed in the terminal. Other missing values are asked
+for when running in a terminal.
 
 Archives are named <email>@<server>-<YYYYMMDD-HHMMSS>` + bwarchive.Extension + ` (UTC).
 Exit code 2 means the archive was written but some attachments are missing.`,
@@ -51,7 +51,7 @@ func init() {
 	f := backupCmd.Flags()
 	f.String("server", "us", "us, eu, or the URL of a self-hosted server")
 	f.String("client-id", "", "personal API key client_id (user.…); the secret is asked for, or read from BWBACKUP_CLIENT_SECRET")
-	f.String("email", "", "log in with this email and the master password, ignoring --client-id; the password is asked for, or read from BWBACKUP_MASTER_PASSWORD")
+	f.String("email", "", "log in with this email and the master password, ignoring --client-id; the password is asked for")
 	f.String("output-dir", ".", "directory to write the archive to")
 	f.Bool("no-attachments", false, "do not download attachments")
 	rootCmd.AddCommand(backupCmd)
@@ -65,7 +65,7 @@ func runBackup(cmd *cobra.Command, _ []string) error {
 	}
 	client := bwclient.New(server, loadDevice(), bwclient.WithUserAgent("bwbackup/"+version.Version))
 	ctx := cmd.Context()
-	session, err := login(ctx, client)
+	session, _, err := login(ctx, client)
 	if err != nil {
 		return err
 	}
@@ -80,7 +80,7 @@ func runBackup(cmd *cobra.Command, _ []string) error {
 
 	c := res.Manifest.Counts
 	fmt.Printf("Backup written: %s\n", res.Path)
-	fmt.Printf("  %d items, %d folders, %d collections, %d organizations, %d/%d attachments\n",
+	fmt.Printf("  %d items, %d folders, %d shared folders, %d shared vaults, %d/%d attachments\n",
 		c.Ciphers, c.Folders, c.Collections, c.Organizations, c.AttachmentsSaved, c.Attachments)
 	if res.FailedAttachments > 0 {
 		return &exitError{code: exitPartial, err: fmt.Errorf("%d attachment(s) could not be downloaded; see the warnings above", res.FailedAttachments)}

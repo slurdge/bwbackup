@@ -12,6 +12,10 @@ import (
 
 var stdinReader = bufio.NewReader(os.Stdin)
 
+// masterPasswordHint explains, when there is no terminal, why the master
+// password cannot be given another way.
+const masterPasswordHint = "it can only be typed in a terminal"
+
 func interactive() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 
 // promptLine asks for a visible value. hint names the flag or environment
@@ -34,18 +38,20 @@ func promptLine(label, hint string) (string, error) {
 // promptSecret asks for a hidden value. It is returned as typed, spaces
 // included: a master password may start or end with one.
 func promptSecret(label, hint string) (string, error) {
+	s, err := readSecret(label, hint)
+	if err == nil && strings.TrimSpace(s) == "" {
+		return "", errors.New(label + " is required")
+	}
+	return s, err
+}
+
+// readSecret asks for a hidden value, which may be empty.
+func readSecret(label, hint string) (string, error) {
 	if !interactive() {
 		return "", fmt.Errorf("%s is required (%s)", label, hint)
 	}
 	fmt.Fprintf(os.Stderr, "%s: ", label)
 	b, err := term.ReadPassword(int(os.Stdin.Fd()))
 	fmt.Fprintln(os.Stderr)
-	if err != nil {
-		return "", err
-	}
-	s := string(b)
-	if strings.TrimSpace(s) == "" {
-		return "", errors.New(label + " is required")
-	}
-	return s, nil
+	return string(b), err
 }

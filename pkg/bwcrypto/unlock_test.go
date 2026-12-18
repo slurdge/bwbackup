@@ -254,3 +254,27 @@ func TestUnlockIsolatesFailures(t *testing.T) {
 	}
 	item(t, snap, id.card)
 }
+
+// Items whose content the server left out must fail rather than come out
+// empty: a KeePass mirror would otherwise replace them with blank entries.
+func TestUnlockRejectsIncompleteItems(t *testing.T) {
+	v := testvault.New("me@example.com", "pw")
+	sealedID := v.AddItem(testvault.Item{Type: vault.Login, Name: "x", Plain: map[string]any{
+		"name": nil, "data": `{"format_version":1,"wrapped_cek":"2.x","envelope":"y"}`}})
+	partialID := v.AddItem(testvault.Item{Type: vault.Login, Name: "y", Plain: map[string]any{
+		"partialData": `{"name":"2.x"}`}})
+	plainID := v.AddItem(testvault.Item{Type: vault.Login, Name: "z", Plain: map[string]any{
+		"data": `{"name":"2.x"}`, "partialData": nil, "sharedFolderIds": []any{"c1"}}})
+
+	snap := unlock(t, v, v.SyncJSON())
+	reasons := map[string]string{}
+	for _, f := range snap.Failed {
+		reasons[f.ID] = f.Reason
+	}
+	if !strings.Contains(reasons[sealedID], "sealed format") || !strings.Contains(reasons[partialID], "withheld") || len(reasons) != 2 {
+		t.Errorf("failures = %v", reasons)
+	}
+	if it := item(t, snap, plainID); len(it.CollectionIDs) != 1 || it.CollectionIDs[0] != "c1" {
+		t.Errorf("collection IDs = %v, want the shared folder IDs", it.CollectionIDs)
+	}
+}

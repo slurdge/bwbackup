@@ -13,8 +13,9 @@ import (
 )
 
 // login logs in with the email and master password when an email is given,
-// else with the personal API key when one is, else asks for the email.
-func login(ctx context.Context, client *bwclient.Client) (*bwclient.Session, error) {
+// else with the personal API key when one is, else asks for the email. It
+// returns the master password when one was typed, "" otherwise.
+func login(ctx context.Context, client *bwclient.Client) (*bwclient.Session, string, error) {
 	cfg := config.Get()
 	var err error
 	email := cfg.GetString("email")
@@ -22,26 +23,26 @@ func login(ctx context.Context, client *bwclient.Client) (*bwclient.Session, err
 		secret := cfg.GetString("client-secret")
 		if secret == "" {
 			if secret, err = promptSecret("API key client_secret", "BWBACKUP_CLIENT_SECRET"); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 		}
 		slog.Info("logging in with the API key", "server", client.Server().Name)
-		return client.LoginAPIKey(ctx, clientID, secret)
+		s, err := client.LoginAPIKey(ctx, clientID, secret)
+		return s, "", err
 	}
 
 	if email == "" {
 		if email, err = promptLine("Email", "--email or BWBACKUP_EMAIL, or an API key: --client-id or BWBACKUP_CLIENT_ID"); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	password := cfg.GetString("master-password")
-	if password == "" {
-		if password, err = promptSecret("Master password", "BWBACKUP_MASTER_PASSWORD"); err != nil {
-			return nil, err
-		}
+	password, err := promptSecret("Master password", masterPasswordHint)
+	if err != nil {
+		return nil, "", err
 	}
 	slog.Info("logging in with the master password", "server", client.Server().Name)
-	return client.LoginPassword(ctx, email, password, terminalPrompts)
+	s, err := client.LoginPassword(ctx, email, password, terminalPrompts)
+	return s, password, err
 }
 
 const codeHint = "run in a terminal, or use a personal API key"

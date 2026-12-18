@@ -209,20 +209,23 @@ func (u *unlocker) orgKey(orgID string) (SymmetricKey, error) {
 // itemHeader holds an item's common fields. It is read twice: from the
 // encrypted item for its keys, and from the decrypted one for its text.
 type itemHeader struct {
-	ID             string         `json:"id"`
-	Type           vault.ItemType `json:"type"`
-	Name           string         `json:"name"`
-	Notes          string         `json:"notes"`
-	FolderID       string         `json:"folderId"`
-	OrganizationID string         `json:"organizationId"`
-	CollectionIDs  []string       `json:"collectionIds"`
-	Favorite       bool           `json:"favorite"`
-	Reprompt       int            `json:"reprompt"`
-	CreationDate   time.Time      `json:"creationDate"`
-	RevisionDate   time.Time      `json:"revisionDate"`
-	DeletedDate    *time.Time     `json:"deletedDate"`
-	ArchivedDate   *time.Time     `json:"archivedDate"`
-	Key            string         `json:"key"`
+	ID             string          `json:"id"`
+	Type           vault.ItemType  `json:"type"`
+	Name           string          `json:"name"`
+	Notes          string          `json:"notes"`
+	FolderID       string          `json:"folderId"`
+	OrganizationID string          `json:"organizationId"`
+	CollectionIDs  []string        `json:"collectionIds"`
+	SharedFolders  []string        `json:"sharedFolderIds"` // the newer name of collectionIds
+	Favorite       bool            `json:"favorite"`
+	Reprompt       int             `json:"reprompt"`
+	CreationDate   time.Time       `json:"creationDate"`
+	RevisionDate   time.Time       `json:"revisionDate"`
+	DeletedDate    *time.Time      `json:"deletedDate"`
+	ArchivedDate   *time.Time      `json:"archivedDate"`
+	Key            string          `json:"key"`
+	Data           json.RawMessage `json:"data"`
+	PartialData    json.RawMessage `json:"partialData"`
 	Attachments    []struct {
 		ID       string `json:"id"`
 		FileName string `json:"fileName"`
@@ -243,6 +246,12 @@ func (u *unlocker) item(raw json.RawMessage) (vault.Item, error) {
 		return vault.Item{ID: id.ID}, err
 	}
 	failed := vault.Item{ID: h.ID}
+	if sealed(h.Data) {
+		return failed, errors.New("the item is in Bitwarden's newer sealed format, which this version cannot decrypt")
+	}
+	if len(h.PartialData) > 0 && string(h.PartialData) != "null" {
+		return failed, errors.New("the server withheld the item's secrets (credential leasing)")
+	}
 	key := u.userKey
 	if h.OrganizationID != "" {
 		k, err := u.orgKey(h.OrganizationID)
@@ -280,6 +289,9 @@ func (u *unlocker) item(raw json.RawMessage) (vault.Item, error) {
 		return failed, err
 	}
 
+	if len(p.CollectionIDs) == 0 {
+		p.CollectionIDs = p.SharedFolders
+	}
 	it := vault.Item{
 		ID: p.ID, Type: p.Type, Name: p.Name, Notes: p.Notes,
 		FolderID: p.FolderID, OrganizationID: p.OrganizationID, CollectionIDs: p.CollectionIDs,
@@ -301,6 +313,23 @@ func (u *unlocker) item(raw json.RawMessage) (vault.Item, error) {
 		it.Attachments = append(it.Attachments, vault.Attachment{ID: a.ID, FileName: p.Attachments[i].FileName, Key: ak.Bytes()})
 	}
 	return it, nil
+}
+
+// sealed reports whether data, the item's "data" value, is in the sealed
+// format: a JSON object with a "format_version" key, holding the whole item
+// encrypted at once (bitwarden/server Cipher.IsDataBlobEncrypted). The usual
+// fields are then absent.
+func sealed(data json.RawMessage) bool {
+	var s string
+	if json.Unmarshal(data, &s) != nil {
+		return false
+	}
+	var top map[string]json.RawMessage
+	if json.Unmarshal([]byte(s), &top) != nil {
+		return false
+	}
+	_, ok := top["format_version"]
+	return ok
 }
 
 // decryptTree replaces, in place, every encrypted text value in v by its

@@ -54,10 +54,14 @@ type Item struct {
 	CollectionIDs  []string
 	ItemKey        bool // encrypt the item with its own key, wrapped by the user or org key
 	Trashed        bool
+	Archived       bool
+	Favorite       bool
 
 	// Content is the rest of the item, merged into it with every string
 	// encrypted, e.g. {"login": {"username": "me", "uris": [{"uri": "https://x", "match": nil}]}}.
-	Content     map[string]any
+	Content map[string]any
+	// Plain is merged into the item as is, unencrypted.
+	Plain       map[string]any
 	Attachments []Attachment
 }
 
@@ -125,6 +129,30 @@ const date = "2026-01-02T03:04:05.123456Z"
 // AddItem adds an item and returns its ID.
 func (v *Vault) AddItem(it Item) string {
 	id := NewID()
+	v.addItem(id, it)
+	return id
+}
+
+// Replace replaces the item id by it, as an edit in Bitwarden would, with a
+// later revision date.
+func (v *Vault) Replace(id string, it Item) {
+	v.Remove(id)
+	v.addItem(id, it)
+	v.ciphers[len(v.ciphers)-1]["revisionDate"] = "2026-02-03T04:05:06.789Z"
+}
+
+// Remove deletes the item id for good (emptied from the trash).
+func (v *Vault) Remove(id string) {
+	for i, c := range v.ciphers {
+		if c["id"] == id {
+			v.ciphers = append(v.ciphers[:i], v.ciphers[i+1:]...)
+			return
+		}
+	}
+	panic("testvault: no item " + id)
+}
+
+func (v *Vault) addItem(id string, it Item) {
 	key := v.userKey
 	var orgID any
 	if it.OrganizationID != "" {
@@ -155,8 +183,15 @@ func (v *Vault) AddItem(it Item) string {
 	if it.Trashed {
 		c["deletedDate"] = date
 	}
+	if it.Archived {
+		c["archivedDate"] = date
+	}
+	c["favorite"] = it.Favorite
 	for k, val := range it.Content {
 		c[k] = encryptTree(val, key)
+	}
+	for k, val := range it.Plain {
+		c[k] = val
 	}
 	var atts []any
 	for _, a := range it.Attachments {
@@ -184,7 +219,6 @@ func (v *Vault) AddItem(it Item) string {
 		c["attachments"] = atts
 	}
 	v.ciphers = append(v.ciphers, c)
-	return id
 }
 
 // Tamper corrupts the MAC of an item's name, as an altered backup would be.

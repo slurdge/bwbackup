@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/slurdge/bwbackup/config"
 	"github.com/slurdge/bwbackup/pkg/bwarchive"
 	"github.com/slurdge/bwbackup/pkg/bwcrypto"
 	"github.com/slurdge/bwbackup/pkg/vault"
@@ -17,11 +16,12 @@ var verifyCmd = &cobra.Command{
 	Use:   "verify FILE" + bwarchive.Extension,
 	Short: "Decrypt a backup archive and report what it holds, without showing any secret",
 	Long: `Check a backup archive: every file against its checksum, then every item,
-folder, collection and attachment by decrypting it with the master password
+folder, shared folder and attachment by decrypting it with the master password
 the account had when the backup was taken. Only counts and failures are
 shown, never names or content.
 
-The master password is asked for, or read from BWBACKUP_MASTER_PASSWORD.
+The master password is asked for in the terminal; it is never read from
+anywhere else.
 
 Exit code 2 means some items or attachments could not be decrypted or are
 missing from the archive; 1 means the archive could not be read or the
@@ -29,10 +29,7 @@ password is wrong.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return verifyFile(args[0], cmd.OutOrStdout(), func(email string) (string, error) {
-			if pw := config.Get().GetString("master-password"); pw != "" {
-				return pw, nil
-			}
-			return promptSecret("Master password of "+email, "BWBACKUP_MASTER_PASSWORD")
+			return promptSecret("Master password of "+email, masterPasswordHint)
 		})
 	},
 }
@@ -102,8 +99,8 @@ func verifyFile(path string, w io.Writer, password func(email string) (string, e
 		row("", "%s", strings.Join(kinds, ", "))
 	}
 	row("Folders", "%d", len(snap.Folders))
-	row("Organizations", "%d", len(snap.Organizations))
-	row("Collections", "%d", len(snap.Collections))
+	row("Shared vaults", "%d", len(snap.Organizations))
+	row("Shared folders", "%d", len(snap.Collections))
 	attachments := fmt.Sprintf("%d of %d decrypted", attOK, len(m.Attachments))
 	if attSkipped > 0 {
 		attachments += fmt.Sprintf(", %d skipped at backup time", attSkipped)

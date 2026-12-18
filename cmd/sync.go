@@ -1,0 +1,264 @@
+package cmd
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/slurdge/bwbackup/config"
+	"github.com/slurdge/bwbackup/pkg/bwarchive"
+	"github.com/slurdge/bwbackup/pkg/bwclient"
+	"github.com/slurdge/bwbackup/pkg/bwcrypto"
+	"github.com/slurdge/bwbackup/pkg/keepass"
+	"github.com/slurdge/bwbackup/pkg/vault"
+	"github.com/slurdge/bwbackup/version"
+	"github.com/spf13/cobra"
+	kp "github.com/tobischo/gokeepasslib/v3"
+)
+
+var syncCmd = &cobra.Command{
+	Use:   "sync",
+	Short: "Mirror the vault into a KeePass (KDBX 4) file",
+	Long: `Decrypt the vault and mirror it into a KeePass file, created if needed.
+
+The vault comes from the server, logging in as backup does (nothing is
+written but the KeePass file), or from a backup archive with --from (the
+login settings are then ignored). Either way, the master password is asked
+for in the terminal.
+
+The KeePass file is --to, by default the archive's name with .kdbx instead of
+` + bwarchive.Extension + `, or <email>@<server>.kdbx in the current directory for the server.
+
+The mirror goes at the top level of the file, or in the group named by
+--group, to keep it apart from other entries (another account's mirror, for
+example):
+  - one group per folder, nested as Bitwarden shows them; items without a
+    folder go directly at the top (or in the group);
+  - "Shared vaults", with a group per organization holding its shared
+    folders (an item in several shared folders goes in the first by name);
+  - items in the Bitwarden trash, and entries whose item is gone from
+    Bitwarden, go to the KeePass recycle bin. Nothing is ever deleted.
+Each changed entry keeps its previous version in its history. Edits made in
+KeePass to mirrored entries are overwritten (and kept in the history);
+entries and groups added in KeePass are left alone. Favorite and archived
+items are tagged "Favorite" and "Archived".
+
+The KeePass password is asked for; press Enter to use the master password.
+A new file is encrypted with ChaCha20 and Argon2d, at least as costly to
+attack as the account's own key derivation. Reusing the master password on an
+existing file whose settings are weaker prints a warning. Existing files must
+be KDBX 4, with Argon2d or AES-KDF; the previous version is kept as .bak.
+
+Exit code 2 means the file was written but some items could not be decrypted:
+their entries were left as they were.`,
+	Args: cobra.NoArgs,
+	RunE: runSync,
+}
+
+func init() {
+	f := syncCmd.Flags()
+	f.String("from", "", "read the vault from this "+bwarchive.Extension+" archive instead of the server")
+	f.String("to", "", "the KeePass file to create or update (default: the archive's name with .kdbx, or <email>@<server>.kdbx)")
+	f.String("server", "us", "us, eu, or the URL of a self-hosted server")
+	f.String("client-id", "", "personal API key client_id (user.…); the secret is asked for, or read from BWBACKUP_CLIENT_SECRET")
+	f.String("email", "", "log in with this email and the master password, ignoring --client-id")
+	f.String("group", "", "put the mirror in this group instead of at the top level of the file")
+	f.Bool("dry-run", false, "show what would change, without writing anything")
+	rootCmd.AddCommand(syncCmd)
+}
+
+func runSync(cmd *cobra.Command, _ []string) error {
+	cfg := config.Get()
+	src, err := loadVault(cmd.Context())
+	if err != nil {
+		return err
+	}
+	to := cmp.Or(cfg.GetString("to"), src.kdbx)
+	opts := syncOptions{Group: cfg.GetString("group"), DryRun: cfg.GetBool("dry-run")}
+	return mirrorInto(to, src, opts, keepassPassword, cmd.OutOrStdout())
+}
+
+// source is a decrypted vault and what decrypted it.
+type source struct {
+	snap   *vault.Snapshot
+	kdf    bwarchive.KDF // the account's key derivation
+	master string        // the master password
+	kdbx   string        // the KeePass file when --to is not given
+}
+
+// loadVault decrypts the vault from the archive given by --from, else from
+// the server.
+func loadVault(ctx context.Context) (*source, error) {
+	cfg := config.Get()
+	if path := cfg.GetString("from"); path != "" {
+		return archiveSource(path, func(email string) (string, error) {
+			return promptSecret("Master password of "+email, masterPasswordHint)
+		})
+	}
+
+	server, err := bwclient.ParseServer(cfg.GetString("server"))
+	if err != nil {
+		return nil, err
+	}
+	client := bwclient.New(server, loadDevice(), bwclient.WithUserAgent("bwbackup/"+version.Version))
+	session, pw, err := login(ctx, client)
+	if err != nil {
+		return nil, err
+	}
+	if pw == "" { // logged in with the API key
+		if pw, err = promptSecret("Master password", masterPasswordHint); err != nil {
+			return nil, err
+		}
+	}
+	v, err := client.FetchVault(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	snap, err := bwcrypto.Unlock(v.SyncJSON, v.KDF, v.Salt, pw)
+	if err != nil {
+		return nil, err
+	}
+	return &source{snap, v.KDF, pw, bwarchive.AccountName(v.Summary.Profile.Email, server.Name) + ".kdbx"}, nil
+}
+
+// archiveSource decrypts the vault in an archive. password returns the master
+// password of the archive's account.
+func archiveSource(path string, password func(email string) (string, error)) (*source, error) {
+	a, err := bwarchive.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer a.Close()
+	if err := a.Verify(); err != nil {
+		return nil, err
+	}
+	pw, err := password(a.Manifest.Email)
+	if err != nil {
+		return nil, err
+	}
+	snap, err := bwcrypto.UnlockArchive(a, pw)
+	if err != nil {
+		return nil, err
+	}
+	return &source{snap, a.Manifest.KDF, pw, besideArchive(path)}, nil
+}
+
+// besideArchive returns the archive's path with .kdbx in place of its
+// extension.
+func besideArchive(path string) string {
+	base, ok := strings.CutSuffix(path, bwarchive.Extension)
+	if !ok {
+		base = strings.TrimSuffix(path, filepath.Ext(path))
+	}
+	return base + ".kdbx"
+}
+
+// keepassPassword asks for the KeePass file's password, twice for a new
+// file. "" means the master password.
+func keepassPassword(newFile bool) (string, error) {
+	pw, err := readSecret("KeePass password (Enter to use the master password)", masterPasswordHint)
+	if err != nil || pw == "" || !newFile {
+		return pw, err
+	}
+	again, err := readSecret("Repeat the KeePass password", masterPasswordHint)
+	if err != nil {
+		return "", err
+	}
+	if again != pw {
+		return "", errors.New("the two KeePass passwords differ")
+	}
+	return pw, nil
+}
+
+type syncOptions struct {
+	Group  string
+	DryRun bool
+}
+
+// mirrorInto mirrors src into the KeePass file at path and writes a report to
+// w. password returns the file's password, "" for the master password.
+func mirrorInto(path string, src *source, opts syncOptions, password func(newFile bool) (string, error), w io.Writer) error {
+	_, err := os.Stat(path)
+	exists := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	var db *kp.Database
+	switch {
+	case exists:
+		pw, err := password(false)
+		if err != nil {
+			return err
+		}
+		reuse := pw == ""
+		if reuse {
+			pw = src.master
+		}
+		if db, err = keepass.Open(path, pw); err != nil {
+			return err
+		}
+		if why := keepass.WeakerThan(db, src.kdf); reuse && why != "" {
+			slog.Warn("the KeePass file makes the master password easier to guess than Bitwarden does: " + why +
+				". Use another KeePass password, or raise its key derivation settings (KeePassXC: Database > Database Settings > Security)")
+		}
+	case opts.DryRun:
+		db = keepass.New("", keepass.DefaultArgon2) // never written
+	default:
+		pw, err := password(true)
+		if err != nil {
+			return err
+		}
+		if pw == "" {
+			pw = src.master
+		}
+		db = keepass.New(pw, keepass.Cost(src.kdf))
+	}
+
+	report, err := keepass.Mirror(db, src.snap, keepass.Options{Group: opts.Group})
+	if err != nil {
+		return err
+	}
+	for _, msg := range report.Warnings {
+		slog.Warn(msg)
+	}
+	failed := 0
+	for _, f := range src.snap.Failed {
+		if f.Kind != vault.FailedAttachment { // attachments are not mirrored yet
+			slog.Warn("could not decrypt "+f.Kind, "id", f.ID, "reason", f.Reason)
+			failed++
+		}
+	}
+
+	switch {
+	case opts.DryRun:
+		fmt.Fprintf(w, "Dry run, nothing written: %s\n", path)
+		for _, c := range report.Changes {
+			fmt.Fprintf(w, "  %-10s%s\n", c.Action, c.Title)
+		}
+	case report.Modified:
+		if err := keepass.Save(db, path); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "KeePass file written: %s\n", path)
+	default:
+		fmt.Fprintf(w, "KeePass file already up to date: %s\n", path)
+	}
+	n := report.Counts
+	fmt.Fprintf(w, "  %d created, %d updated, %d moved, %d recycled, %d unchanged",
+		n[keepass.Created], n[keepass.Updated], n[keepass.Moved], n[keepass.Recycled], n[keepass.Unchanged])
+	if n[keepass.Skipped] > 0 {
+		fmt.Fprintf(w, ", %d skipped", n[keepass.Skipped])
+	}
+	fmt.Fprintln(w)
+	if failed > 0 {
+		return &exitError{code: exitPartial, err: fmt.Errorf("%d item(s), folder(s), shared folder(s) or shared vault(s) could not be decrypted; see the warnings above", failed)}
+	}
+	return nil
+}

@@ -7,7 +7,7 @@ self-hosted Bitwarden server), and mirror it into a KeePass database.
 |----------|-----------------------------------------------------------------|---------|
 | `backup` | Save the vault, still encrypted, into a `.bwbak.zip` archive    | ready   |
 | `verify` | Check that an archive decrypts with the master password         | ready   |
-| `sync`   | Mirror the vault into a KeePass (`.kdbx`) file                  | planned |
+| `sync`   | Mirror the vault into a KeePass (`.kdbx`) file                  | ready   |
 
 ## Encrypted backups
 
@@ -16,7 +16,7 @@ $ export BWBACKUP_CLIENT_ID=user.xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 $ export BWBACKUP_CLIENT_SECRET=...
 $ bwbackup backup --server eu --output-dir /backups
 Backup written: /backups/me@example.com@bitwarden.eu-20261218-143005.bwbak.zip
-  412 items, 23 folders, 4 collections, 1 organizations, 7/7 attachments
+  412 items, 23 folders, 4 shared folders, 1 shared vaults, 7/7 attachments
 ```
 
 `backup` logs in with a **personal API key** when `--client-id` (or
@@ -78,12 +78,12 @@ Every flag can also come from an environment variable:
 | `--client-id`  | `BWBACKUP_CLIENT_ID`       |
 | *(no flag)*    | `BWBACKUP_CLIENT_SECRET`   |
 | `--email`      | `BWBACKUP_EMAIL`           |
-| *(no flag)*    | `BWBACKUP_MASTER_PASSWORD` |
 | `--output-dir` | `BWBACKUP_OUTPUT_DIR`      |
 
-The client secret and master password have no flag, to keep them out of the
-process list: they are read from the environment, or asked for. Other values
-that are missing are asked for when running in a terminal.
+The client secret has no flag, to keep it out of the process list: it is read
+from the environment, or asked for. The **master password is only ever typed
+in the terminal**: no flag, environment variable or file can hold it. Other
+values that are missing are asked for when running in a terminal.
 
 bwbackup keeps a random device identifier in your configuration directory
 (`%AppData%\bwbackup` on Windows, `~/.config/bwbackup` on Linux,
@@ -104,21 +104,92 @@ Checksums      OK (10 files)
 Items          412 decrypted: 405 active, 7 in trash, 0 archived
                login 380, secure note 20, card 6, identity 6
 Folders        23
-Organizations  1
-Collections    4
+Shared vaults  1
+Shared folders 4
 Attachments    7 of 7 decrypted
 Problems       none
 ```
 
 `verify` works offline. It checks every file against its checksum, then
-decrypts every item, folder, collection and attachment, including items in
+decrypts every item, folder, shared folder and attachment, including items in
 the trash and item types it does not know yet. It shows counts and problems,
-never names or content. The master password is asked for, or read from
-`BWBACKUP_MASTER_PASSWORD`.
+never names or content. The master password is asked for in the terminal.
 
 Exit codes: `0` everything decrypted, `1` unreadable archive or wrong
 password, `2` some items or attachments could not be decrypted or are missing.
 Accounts that use Bitwarden's newer encryption format are not supported yet.
+
+## Mirroring into KeePass
+
+```console
+$ bwbackup sync --email me@example.com --server eu
+Master password:
+KeePass password (Enter to use the master password):
+KeePass file written: me@example.com@eu.kdbx
+  412 created, 0 updated, 0 moved, 0 recycled, 0 unchanged
+```
+
+`sync` decrypts the vault and mirrors it into a KeePass file, created if
+needed. The vault comes from the server (logging in as `backup` does; nothing
+else is written) or, with `--from`, from a backup archive, offline. Run it
+again at any time: only what changed in Bitwarden changes in the file.
+
+The file is `--to`. By default it is `<email>@<server>.kdbx` in the current
+directory (the name `backup` gives its archives, without the time), or, with
+`--from`, the archive's name with `.kdbx` instead of `.bwbak.zip`, next to it.
+
+The mirror goes at the top level of the file. `--group NAME` puts it in a
+group of that name instead, to keep it apart from other entries in the file,
+or from another account's mirror. Changing `--group` later moves the mirror;
+a group it leaves empty goes to the recycle bin. The mirror holds:
+
+- one group per folder, nested as Bitwarden shows them; items without a
+  folder go directly at the top (or in the `--group` group);
+- `Shared vaults`, with one group per organization holding its shared
+  folders. An item in several shared folders goes in the first by name;
+- items in the Bitwarden trash, and items deleted from Bitwarden, go to the
+  KeePass recycle bin. Nothing is ever deleted from the file.
+
+Each item becomes one entry: username, password, URLs (extra ones as
+KeePassXC's additional URLs), TOTP (as KeePassXC's `otp`, Steam codes
+included), custom fields (hidden ones protected), card, identity, SSH key and
+other details as named fields, sensitive ones protected. Favorite and archived
+items are tagged `Favorite` and `Archived`. The rest of the item (IDs, dates,
+field types...) is kept in the entry's plugin data, so the file holds the
+whole item. Passkeys and attachments are not mirrored yet.
+
+When an item changes, its entry keeps the previous version in its history.
+Edits made in KeePass to mirrored entries are undone on the next run (a
+warning names them, and the edit stays in the history); entries and groups you
+add yourself are left alone.
+
+| Flag           | What it does                                              |
+|----------------|-----------------------------------------------------------|
+| `--from`       | read the vault from this archive instead of the server    |
+| `--to`         | the KeePass file to create or update (default above)      |
+| `--group`      | put the mirror in this group instead of at the top level  |
+| `--dry-run`    | list what would change, without writing anything          |
+
+`--server`, `--client-id` and `--email` work as for `backup`.
+
+**Passwords.** The master password is asked for, then the KeePass password:
+press Enter to use the master password for the file too. A new file is
+encrypted with ChaCha20 and Argon2d, at least as costly to attack as your
+account's own key derivation, so that reusing the master password does not
+make it easier to guess. Opening an existing file whose settings are weaker
+with the master password prints a warning.
+
+Existing files must be KDBX 4, with Argon2d or AES-KDF (Argon2id cannot be
+read yet; KeePassXC can switch a file to Argon2d), and their recycle bin must
+be on. The previous version of the file is kept as `.bak`.
+
+Mirroring straight into your main KeePass file (with `--group`, to keep the
+mirror apart from your own entries) is the simplest. If you merge a
+separate mirror file into it instead, items recycled by the mirror land in a
+group named `Recycle Bin` that is not your file's own recycle bin.
+
+Exit codes: `0` success, `1` failure, `2` file written but some items could
+not be decrypted (their entries were left as they were).
 
 ## Building
 
@@ -134,3 +205,8 @@ $ ./bin/bwbackup --help
 ```console
 $ make test
 ```
+
+Tests can also check a real archive, which never goes in the repository:
+set `BWBACKUP_TEST_ARCHIVE` to its path and `BWBACKUP_TEST_PASSWORD` to its
+master password (`bwbackup` itself never reads a password from anywhere but
+the terminal).

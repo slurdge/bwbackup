@@ -38,7 +38,8 @@ var rootCmd = &cobra.Command{
 	Long: `bwbackup backs up a Bitwarden or Vaultwarden vault.
 
   backup   save the vault, still encrypted, into a ` + bwarchive.Extension + ` archive
-  verify   decrypt an archive and report what it holds`,
+  verify   decrypt an archive and report what it holds
+  sync     mirror the vault, from the server or an archive, into a KeePass file`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {

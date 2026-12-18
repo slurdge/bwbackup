@@ -39,14 +39,11 @@ func (c *Client) Backup(ctx context.Context, s *Session, opts BackupOptions) (*B
 	}
 	started := now()
 
-	syncJSON, err := c.Sync(ctx, s)
+	v, err := c.FetchVault(ctx, s)
 	if err != nil {
 		return nil, err
 	}
-	vault, err := ParseVaultSummary(syncJSON)
-	if err != nil {
-		return nil, err
-	}
+	vault := v.Summary
 	attachments := vault.Attachments()
 	slog.Info("vault fetched", "items", len(vault.Ciphers), "folders", len(vault.Folders), "attachments", len(attachments))
 
@@ -56,7 +53,8 @@ func (c *Client) Backup(ctx context.Context, s *Session, opts BackupOptions) (*B
 		Server:    c.server.archiveInfo(),
 		Email:     vault.Profile.Email,
 		UserID:    vault.Profile.ID,
-		Salt:      s.Salt,
+		KDF:       v.KDF,
+		Salt:      v.Salt,
 		Counts: bwarchive.Counts{
 			Ciphers:       len(vault.Ciphers),
 			Folders:       len(vault.Folders),
@@ -65,19 +63,10 @@ func (c *Client) Backup(ctx context.Context, s *Session, opts BackupOptions) (*B
 			Attachments:   len(attachments),
 		},
 	}
-	if m.Salt != "" {
+	m.SaltSource = bwarchive.SaltFromEmail
+	if v.SaltFromServer {
 		m.SaltSource = bwarchive.SaltFromServer
-	} else {
-		m.Salt = strings.ToLower(strings.TrimSpace(vault.Profile.Email))
-		m.SaltSource = bwarchive.SaltFromEmail
 	}
-	kdf := s.KDF
-	if kdf == nil {
-		if kdf, _, err = c.Prelogin(ctx, vault.Profile.Email); err != nil {
-			return nil, err
-		}
-	}
-	m.KDF = *kdf
 
 	dir := opts.OutputDir
 	if dir == "" {
@@ -95,7 +84,7 @@ func (c *Client) Backup(ctx context.Context, s *Session, opts BackupOptions) (*B
 			return nil, err
 		}
 	}
-	if err := w.AddFile(bwarchive.SyncFile, syncJSON); err != nil {
+	if err := w.AddFile(bwarchive.SyncFile, v.SyncJSON); err != nil {
 		return nil, err
 	}
 
@@ -132,6 +121,41 @@ func (c *Client) Backup(ctx context.Context, s *Session, opts BackupOptions) (*B
 	}
 	res.Manifest = m
 	return res, nil
+}
+
+// Vault is a sync response with what is needed to decrypt it.
+type Vault struct {
+	SyncJSON       []byte // the whole response, still encrypted
+	Summary        *VaultSummary
+	KDF            bwarchive.KDF
+	Salt           string // the master-key salt
+	SaltFromServer bool   // false: the salt is the normalized email
+}
+
+// FetchVault fetches the vault, still encrypted, with the key-derivation
+// settings and salt that decrypt it: those of the login response, else the
+// server's prelogin settings and the normalized email.
+func (c *Client) FetchVault(ctx context.Context, s *Session) (*Vault, error) {
+	syncJSON, err := c.Sync(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	summary, err := ParseVaultSummary(syncJSON)
+	if err != nil {
+		return nil, err
+	}
+	v := &Vault{SyncJSON: syncJSON, Summary: summary, Salt: s.Salt, SaltFromServer: s.Salt != ""}
+	if v.Salt == "" {
+		v.Salt = strings.ToLower(strings.TrimSpace(summary.Profile.Email))
+	}
+	kdf := s.KDF
+	if kdf == nil {
+		if kdf, _, err = c.Prelogin(ctx, summary.Profile.Email); err != nil {
+			return nil, err
+		}
+	}
+	v.KDF = *kdf
+	return v, nil
 }
 
 // errStore marks a failure to write into the archive, which ends the backup,
