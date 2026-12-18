@@ -1,0 +1,9 @@
+{
+    "go.inferGopath": false,
+    "cSpell.words": [
+        "cmac",
+        "encrytped",
+        "pbkdf",
+        "resty"
+    ]
+}

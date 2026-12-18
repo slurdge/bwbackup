@@ -1,0 +1,14 @@
+# Build output
+bin/
+vendor/
+
+# Vault data and secrets: never commit
+*.kdbx
+*.kdbx.bak
+*.bwbak
+key.json
+ans.json
+
+TODO.md
+PLAN.md
+ANALYSIS.md
