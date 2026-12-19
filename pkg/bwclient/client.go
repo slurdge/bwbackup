@@ -21,10 +21,13 @@ import (
 // clientName and clientVersion are sent as Bitwarden-Client-Name/-Version.
 // The server hides newer item types (SSH keys, for example) from clients that
 // report an older version, and a backup must contain everything; the version
-// is that of the official CLI whose data formats this tool targets.
+// is that of the official CLI whose data formats this tool targets. Keep it at
+// or above every *MinimumVersion in bitwarden/server src/Core/Constants.cs
+// (applied in SyncController.FilterCiphersUnsupportedByClient): below
+// 2026.2.0, bank accounts, driver's licenses and passports are dropped.
 const (
 	clientName    = "cli"
-	clientVersion = "2025.12.0"
+	clientVersion = "2026.11.2"
 )
 
 // Response size limits, to fail cleanly on a misbehaving server.
