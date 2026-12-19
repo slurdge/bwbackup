@@ -16,11 +16,10 @@ import (
 // else with the personal API key when one is, else asks for the email. It
 // returns the master password when one was typed, "" otherwise.
 func login(ctx context.Context, client *bwclient.Client) (*bwclient.Session, string, error) {
-	cfg := config.Get()
 	var err error
-	email := cfg.GetString("email")
-	if clientID := cfg.GetString("client-id"); email == "" && clientID != "" {
-		secret := cfg.GetString("client-secret")
+	email := config.String("email")
+	if clientID := config.String("client-id"); email == "" && clientID != "" {
+		secret := config.String("client-secret")
 		if secret == "" {
 			if secret, err = promptSecret("API key client_secret", "BWBACKUP_CLIENT_SECRET"); err != nil {
 				return nil, "", err

@@ -65,7 +65,7 @@ func testImage(w, h int) *image.NRGBA {
 // BMP of that depth with a mask. For 1, 4 and 8 bits, the palette holds
 // testImage's four colors. zeroAlpha writes a 32-bit image whose alpha
 // channel is all zero, as old icons do, leaving transparency to the mask.
-func encodeICO(t *testing.T, img *image.NRGBA, bits int, zeroAlpha bool) []byte {
+func encodeICO(t testing.TB, img *image.NRGBA, bits int, zeroAlpha bool) []byte {
 	t.Helper()
 	w, h := img.Bounds().Dx(), img.Bounds().Dy()
 	var body bytes.Buffer
@@ -330,4 +330,23 @@ func TestNormalizeRejectsHugeDeclaredSize(t *testing.T) {
 			t.Errorf("%s: Normalize = %v, want too large", name, err)
 		}
 	}
+}
+
+// FuzzDecodeICO checks that no ICO file, however malformed, makes the decoder
+// panic or return an image larger than maxPixels: it parses what
+// websites send. Run with go test -fuzz=FuzzDecodeICO ./pkg/favicon.
+func FuzzDecodeICO(f *testing.F) {
+	for _, bits := range []int{0, 1, 4, 8, 24, 32} {
+		f.Add(encodeICO(f, testImage(20, 12), bits, false))
+	}
+	f.Add(encodeICO(f, testImage(8, 8), 32, true))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		img, err := decodeICO(data)
+		if err != nil {
+			return
+		}
+		if b := img.Bounds(); b.Dx()*b.Dy() > maxPixels {
+			t.Fatalf("decoded a %dx%d image", b.Dx(), b.Dy())
+		}
+	})
 }

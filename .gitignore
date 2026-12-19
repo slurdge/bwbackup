@@ -9,6 +9,7 @@ vendor/
 key.json
 ans.json
 .env
+.env.*
 
 TODO.md
 PLAN.md

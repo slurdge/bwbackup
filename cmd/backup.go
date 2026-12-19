@@ -58,8 +58,7 @@ func init() {
 }
 
 func runBackup(cmd *cobra.Command, _ []string) error {
-	cfg := config.Get()
-	server, err := bwclient.ParseServer(cfg.GetString("server"))
+	server, err := bwclient.ParseServer(config.String("server"))
 	if err != nil {
 		return err
 	}
@@ -70,8 +69,8 @@ func runBackup(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	res, err := client.Backup(ctx, session, bwclient.BackupOptions{
-		OutputDir:       cfg.GetString("output-dir"),
-		SkipAttachments: cfg.GetBool("no-attachments"),
+		OutputDir:       config.String("output-dir"),
+		SkipAttachments: config.Bool("no-attachments"),
 		Tool:            "bwbackup " + version.Version,
 	})
 	if err != nil {

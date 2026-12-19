@@ -93,16 +93,15 @@ func init() {
 }
 
 func runSync(cmd *cobra.Command, _ []string) error {
-	cfg := config.Get()
 	// Checked before any password is asked for.
-	opts := syncOptions{Group: cfg.GetString("group"), DryRun: cfg.GetBool("dry-run")}
+	opts := syncOptions{Group: config.String("group"), DryRun: config.Bool("dry-run")}
 	switch {
-	case cfg.GetBool("refetch-all"):
+	case config.Bool("refetch-all"):
 		opts.IconRefresh = keepass.IconsAll
-	case cfg.GetBool("fetch-missing"):
+	case config.Bool("fetch-missing"):
 		opts.IconRefresh = keepass.IconsMissing
 	}
-	if from := cfg.GetString("download-icons-from"); from != "" {
+	if from := config.String("download-icons-from"); from != "" {
 		iconsURL, err := iconsService(from)
 		if err != nil {
 			return err
@@ -120,7 +119,7 @@ func runSync(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	defer src.close()
-	to := cmp.Or(cfg.GetString("to"), src.kdbx)
+	to := cmp.Or(config.String("to"), src.kdbx)
 	return mirrorInto(to, src, opts, keepassPassword, cmd.OutOrStdout())
 }
 
@@ -167,14 +166,13 @@ type source struct {
 // loadVault decrypts the vault from the archive given by --from, else from
 // the server.
 func loadVault(ctx context.Context) (*source, error) {
-	cfg := config.Get()
-	if path := cfg.GetString("from"); path != "" {
+	if path := config.String("from"); path != "" {
 		return archiveSource(path, func(email string) (string, error) {
 			return promptSecret("Master password of "+email, masterPasswordHint)
 		})
 	}
 
-	server, err := bwclient.ParseServer(cfg.GetString("server"))
+	server, err := bwclient.ParseServer(config.String("server"))
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +218,7 @@ func loadVault(ctx context.Context) (*source, error) {
 		}
 		return openAttachment(enc, att)
 	}
-	if cfg.GetBool("dry-run") { // nothing is written: the content of what would be added does not matter
+	if config.Bool("dry-run") { // nothing is written: the content of what would be added does not matter
 		file = func(_ string, att vault.Attachment) ([]byte, error) { return []byte(att.ID), nil }
 	}
 	return &source{

@@ -11,7 +11,6 @@ import (
 	"github.com/slurdge/bwbackup/config"
 	"github.com/slurdge/bwbackup/pkg/bwarchive"
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 )
 
 // Exit codes.
@@ -43,21 +42,16 @@ var rootCmd = &cobra.Command{
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		// Only the running command's flags: several commands have a --server.
+		if err := config.Load(cmd.Flags()); err != nil {
+			return err
+		}
 		level := slog.LevelInfo
 		if verbose {
 			level = slog.LevelDebug
 		}
 		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
-		// Bind only the running command's flags: viper keeps one binding per
-		// key, so binding every command's --server at init would let the last
-		// one registered win.
-		var err error
-		cmd.Flags().VisitAll(func(f *pflag.Flag) {
-			if bindErr := config.Get().BindPFlag(f.Name, f); bindErr != nil && err == nil {
-				err = bindErr
-			}
-		})
-		return err
+		return nil
 	},
 }
 
