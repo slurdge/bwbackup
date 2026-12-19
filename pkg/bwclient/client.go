@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -43,9 +44,6 @@ type Client struct {
 // Option configures a Client.
 type Option func(*Client)
 
-// WithHTTPClient sets the HTTP client used for all requests.
-func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.http = h } }
-
 // WithUserAgent sets the User-Agent header.
 func WithUserAgent(ua string) Option { return func(c *Client) { c.userAgent = ua } }
 
@@ -56,13 +54,32 @@ func New(server Server, device Device, opts ...Option) *Client {
 	c := &Client{
 		server:    server,
 		device:    device,
-		http:      &http.Client{Transport: t},
+		http:      &http.Client{Transport: t, CheckRedirect: checkRedirect},
 		userAgent: "bwbackup",
 	}
 	for _, o := range opts {
 		o(c)
 	}
 	return c
+}
+
+// checkRedirect refuses a redirect to plain http (except to this machine, see
+// privateURL), and one that takes a request carrying credentials (a body,
+// such as the password hash or the API key secret, or a bearer token) to
+// another origin: Go would send a 307 or 308 redirect's body there again.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 { // the default policy's limit
+		return errors.New("stopped after 10 redirects")
+	}
+	if !privateURL(req.URL) {
+		return fmt.Errorf("refused redirect to %s://%s: not https", req.URL.Scheme, req.URL.Host)
+	}
+	first := via[0]
+	sensitive := first.Method != http.MethodGet || first.Header.Get("Authorization") != ""
+	if sensitive && (req.URL.Scheme != first.URL.Scheme || !strings.EqualFold(req.URL.Host, first.URL.Host)) {
+		return fmt.Errorf("refused redirect from %s to another server, %s", first.URL.Host, req.URL.Host)
+	}
+	return nil
 }
 
 // Server returns the server this client talks to.

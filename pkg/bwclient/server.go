@@ -2,6 +2,7 @@ package bwclient
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 
@@ -36,7 +37,9 @@ var (
 // ParseServer turns a --server value into endpoints. It accepts "us" (or an
 // empty string), "eu", a cloud host name such as vault.bitwarden.com, or the
 // base URL of a self-hosted server (Vaultwarden or Bitwarden), whose endpoints
-// are then <base>/identity, <base>/api and <base>/icons.
+// are then <base>/identity, <base>/api and <base>/icons. Plain http is only
+// accepted for this machine (localhost, 127.0.0.0/8, ::1): over a network it
+// would expose the API key secret, the password hash and the access token.
 func ParseServer(s string) (Server, error) {
 	s = strings.TrimSpace(s)
 	switch strings.ToLower(s) {
@@ -55,6 +58,9 @@ func ParseServer(s string) (Server, error) {
 	if u.Scheme != "https" && u.Scheme != "http" {
 		return Server{}, fmt.Errorf("invalid server %q: scheme must be http or https", s)
 	}
+	if !privateURL(u) {
+		return Server{}, fmt.Errorf("invalid server %q: http is only allowed for localhost, use https", s)
+	}
 	switch strings.ToLower(u.Hostname()) {
 	case "bitwarden.com", "vault.bitwarden.com":
 		return CloudUS, nil
@@ -69,6 +75,23 @@ func ParseServer(s string) (Server, error) {
 		IconsURL:     base + "/icons",
 		WebVaultHost: strings.ToLower(u.Hostname()),
 	}, nil
+}
+
+// privateURL reports whether a request to u is safe from eavesdroppers: it
+// uses https, or http to this machine (localhost, 127.0.0.0/8, ::1).
+func privateURL(u *url.URL) bool {
+	if u.Scheme == "https" {
+		return true
+	}
+	if u.Scheme != "http" {
+		return false
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // ServerOf returns the server a backup was taken from, as recorded in its

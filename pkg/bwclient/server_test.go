@@ -22,6 +22,8 @@ func TestParseServer(t *testing.T) {
 		{"vault.bitwarden.com", "bitwarden.com", "https://identity.bitwarden.com", "https://api.bitwarden.com"},
 		{"vault.example.com", "vault.example.com", "https://vault.example.com/identity", "https://vault.example.com/api"},
 		{"http://localhost:8000/", "localhost_8000", "http://localhost:8000/identity", "http://localhost:8000/api"},
+		{"http://127.0.0.1:8000", "127.0.0.1_8000", "http://127.0.0.1:8000/identity", "http://127.0.0.1:8000/api"},
+		{"http://[::1]:8000", "[__1]_8000", "http://[::1]:8000/identity", "http://[::1]:8000/api"},
 		{"https://Example.com:8443/vw/", "example.com_8443", "https://Example.com:8443/vw/identity", "https://Example.com:8443/vw/api"},
 	}
 	for _, tt := range tests {
@@ -48,7 +50,8 @@ func TestParseServer(t *testing.T) {
 			t.Errorf("ServerOf(archive of %q) = %+v, want %+v", in, back, s)
 		}
 	}
-	for _, bad := range []string{"ftp://example.com", "https://"} {
+	for _, bad := range []string{"ftp://example.com", "https://", "http://vault.example.com",
+		"http://192.168.1.2:8000", "http://localhost.example.com", "http://127.0.0.1.example.com"} {
 		if _, err := ParseServer(bad); err == nil {
 			t.Errorf("ParseServer(%q) accepted", bad)
 		}

@@ -105,6 +105,9 @@ func (c *Client) DownloadAttachment(ctx context.Context, s *Session, a Attachmen
 		}
 		u = base.ResolveReference(u)
 	}
+	if !privateURL(u) { // the query string is often a signed access token
+		return nil, fmt.Errorf("refused download URL on %s: not https", u.Host)
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {

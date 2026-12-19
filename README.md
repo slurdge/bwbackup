@@ -43,7 +43,8 @@ device. This needs a terminal, and two-step login is never remembered. Duo
 and passkeys need a browser, so accounts that only have those need an API key.
 
 `--server` takes `us` (the default), `eu`, or the URL of a self-hosted server
-such as `https://vault.example.com`.
+such as `https://vault.example.com`. Plain `http` is only accepted for a server
+on this machine (`localhost`, `127.0.0.1`, `::1`).
 
 ### What is in an archive
 
