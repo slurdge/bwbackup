@@ -72,20 +72,25 @@ func ParseServer(s string) (Server, error) {
 }
 
 // ServerOf returns the server a backup was taken from, as recorded in its
-// archive.
+// archive. Its IconsURL is always empty: the manifest is not authenticated,
+// so whoever can alter an archive could otherwise choose where the host names
+// of the vault's websites are sent.
 func ServerOf(s bwarchive.Server) Server {
+	var srv Server
 	switch s.Name {
 	case CloudUS.Name:
-		return CloudUS
+		srv = CloudUS
 	case CloudEU.Name:
-		return CloudEU
+		srv = CloudEU
+	default:
+		host := ""
+		if u, err := url.Parse(strings.TrimSuffix(s.APIURL, "/api")); err == nil {
+			host = strings.ToLower(u.Hostname())
+		}
+		srv = Server{Name: s.Name, IdentityURL: s.IdentityURL, APIURL: s.APIURL, WebVaultHost: host}
 	}
-	base := strings.TrimSuffix(s.APIURL, "/api")
-	host := ""
-	if u, err := url.Parse(base); err == nil {
-		host = strings.ToLower(u.Hostname())
-	}
-	return Server{Name: s.Name, IdentityURL: s.IdentityURL, APIURL: s.APIURL, IconsURL: base + "/icons", WebVaultHost: host}
+	srv.IconsURL = ""
+	return srv
 }
 
 func (s Server) archiveInfo() bwarchive.Server {

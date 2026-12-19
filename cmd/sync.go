@@ -53,14 +53,16 @@ items are tagged "Favorite" and "Archived". Attachments become the entry's
 attachments; each is downloaded (or read from the archive) only once, when
 the entry does not hold it yet.
 
-Login entries get the website icon Bitwarden shows for their first URI, and
-the mirror's group the server's own icon, from the server's icons service
-(icons.bitwarden.net, icons.bitwarden.eu, or <server>/icons). Like
-Bitwarden's "Show website icons", this tells that service the host name of
-every website in the vault; --no-icons turns it off. Each host is asked once:
-an icon in the file is kept, and so is the answer that a site has none
-(--fetch-missing asks those again, --refetch-all every host). An icon chosen
-in KeePass is left alone.
+With --download-icons-from, login entries get the website icon Bitwarden
+shows for their first URI, and the mirror's group the server's own icon, from
+the icons service named: us (icons.bitwarden.net), eu (icons.bitwarden.eu),
+or the https URL of a self-hosted server (<server>/icons). Like Bitwarden's
+"Show website icons", this tells that service the host name of every website
+in the vault, so no icon is fetched without it; the server named in an
+archive is never used for this. Each host is asked once: an icon in the file
+is kept, and so is the answer that a site has none (--fetch-missing asks
+those again, --refetch-all every host). An icon chosen in KeePass is left
+alone.
 
 The KeePass password is asked for; press Enter to use the master password.
 A new file is encrypted with ChaCha20 and Argon2d, at least as costly to
@@ -83,38 +85,58 @@ func init() {
 	f.String("email", "", "log in with this email and the master password, ignoring --client-id")
 	f.String("group", "", "put the mirror in this group instead of at the top level of the file")
 	f.Bool("dry-run", false, "show what would change, without writing anything")
-	f.Bool("no-icons", false, "fetch no website icons (icons already in the file are kept)")
-	f.Bool("fetch-missing", false, "also ask again for the websites that had no icon")
-	f.Bool("refetch-all", false, "fetch every website icon again (slow: one request per website)")
-	syncCmd.MarkFlagsMutuallyExclusive("no-icons", "fetch-missing", "refetch-all")
+	f.String("download-icons-from", "", "fetch website icons from this icons service: us, eu, or the https URL of a self-hosted server (default: none)")
+	f.Bool("fetch-missing", false, "also ask again for the websites that had no icon (needs --download-icons-from)")
+	f.Bool("refetch-all", false, "fetch every website icon again (slow: one request per website; needs --download-icons-from)")
+	syncCmd.MarkFlagsMutuallyExclusive("fetch-missing", "refetch-all")
 	rootCmd.AddCommand(syncCmd)
 }
 
 func runSync(cmd *cobra.Command, _ []string) error {
 	cfg := config.Get()
+	// Checked before any password is asked for.
+	opts := syncOptions{Group: cfg.GetString("group"), DryRun: cfg.GetBool("dry-run")}
+	switch {
+	case cfg.GetBool("refetch-all"):
+		opts.IconRefresh = keepass.IconsAll
+	case cfg.GetBool("fetch-missing"):
+		opts.IconRefresh = keepass.IconsMissing
+	}
+	if from := cfg.GetString("download-icons-from"); from != "" {
+		iconsURL, err := iconsService(from)
+		if err != nil {
+			return err
+		}
+		opts.Icons = iconFetcher(cmd.Context(), iconsURL, opts.DryRun)
+	} else if opts.IconRefresh != keepass.IconsNew {
+		return errors.New("--fetch-missing and --refetch-all need --download-icons-from")
+	}
+	if opts.IconRefresh == keepass.IconsAll {
+		slog.Warn("--refetch-all fetches the icon of every website in the vault again: this is slow")
+	}
+
 	src, err := loadVault(cmd.Context())
 	if err != nil {
 		return err
 	}
 	defer src.close()
 	to := cmp.Or(cfg.GetString("to"), src.kdbx)
-	opts := syncOptions{Group: cfg.GetString("group"), DryRun: cfg.GetBool("dry-run")}
-	switch {
-	case cfg.GetBool("refetch-all"):
-		opts.IconRefresh = keepass.IconsAll
-		slog.Warn("--refetch-all fetches the icon of every website in the vault again: this is slow")
-	case cfg.GetBool("fetch-missing"):
-		opts.IconRefresh = keepass.IconsMissing
-	}
-	if !cfg.GetBool("no-icons") {
-		opts.Icons = iconFetcher(cmd.Context(), src.server, opts.DryRun)
-	}
 	return mirrorInto(to, src, opts, keepassPassword, cmd.OutOrStdout())
 }
 
-// iconFetcher fetches website icons from the server's icons service. In a dry
-// run, it fetches none and gives every host a stand-in.
-func iconFetcher(ctx context.Context, server bwclient.Server, dryRun bool) func(hosts []string) map[string]favicon.Result {
+// iconsService returns the icons URL named by --download-icons-from: us, eu,
+// or a server as --server takes it, which must be reached over https.
+func iconsService(from string) (string, error) {
+	s, err := bwclient.ParseServer(from)
+	if err != nil || !strings.HasPrefix(s.IconsURL, "https://") {
+		return "", fmt.Errorf("invalid --download-icons-from %q: want us, eu or an https URL", from)
+	}
+	return s.IconsURL, nil
+}
+
+// iconFetcher fetches website icons from the icons service at baseURL. In a
+// dry run, it fetches none and gives every host a stand-in.
+func iconFetcher(ctx context.Context, baseURL string, dryRun bool) func(hosts []string) map[string]favicon.Result {
 	if dryRun {
 		return func(hosts []string) map[string]favicon.Result {
 			out := map[string]favicon.Result{}
@@ -124,7 +146,7 @@ func iconFetcher(ctx context.Context, server bwclient.Server, dryRun bool) func(
 			return out
 		}
 	}
-	f := favicon.Fetcher{BaseURL: server.IconsURL, UserAgent: "bwbackup/" + version.Version}
+	f := favicon.Fetcher{BaseURL: baseURL, UserAgent: "bwbackup/" + version.Version}
 	return func(hosts []string) map[string]favicon.Result {
 		slog.Info(fmt.Sprintf("fetching %d website icon(s) from %s", len(hosts), f.BaseURL))
 		return f.FetchAll(ctx, hosts)

@@ -200,7 +200,7 @@ func TestSyncDryRun(t *testing.T) {
 	kdbx := filepath.Join(t.TempDir(), "v.kdbx")
 	never := func(bool) (string, error) { return "", errors.New("no password needed for a dry run") }
 	var out strings.Builder
-	opts := syncOptions{DryRun: true, Icons: iconFetcher(context.Background(), bwclient.CloudUS, true)} // fetches nothing
+	opts := syncOptions{DryRun: true, Icons: iconFetcher(context.Background(), bwclient.CloudUS.IconsURL, true)} // fetches nothing
 	if err := mirrorInto(kdbx, src, opts, never, &out); err != nil {
 		t.Fatal(err)
 	}
@@ -248,5 +248,32 @@ func TestSyncMissingAttachments(t *testing.T) {
 	}
 	if db, err := keepass.Open(kdbx, testvault.Password); err != nil || len(db.Content.Root.Groups[0].Entries[0].Binaries) != 1 {
 		t.Errorf("the entry lacks the attachment that was backed up (err %v)", err)
+	}
+}
+
+func TestIconsService(t *testing.T) {
+	for in, want := range map[string]string{
+		"us":                          "https://icons.bitwarden.net",
+		"EU":                          "https://icons.bitwarden.eu",
+		"vault.bitwarden.eu":          "https://icons.bitwarden.eu",
+		"vault.example.com":           "https://vault.example.com/icons",
+		"https://Example.com:8443/vw": "https://Example.com:8443/vw/icons",
+	} {
+		if got, err := iconsService(in); err != nil || got != want {
+			t.Errorf("iconsService(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"http://localhost:8000", "ftp://example.com", "https://"} {
+		if got, err := iconsService(bad); err == nil {
+			t.Errorf("iconsService(%q) = %q, want an error", bad, got)
+		}
+	}
+}
+
+func TestArchiveNamesNoIconsService(t *testing.T) {
+	// The manifest is not authenticated: an archive must not choose where the
+	// vault's host names are sent.
+	if s := syncArchive(t).server; s.IconsURL != "" {
+		t.Errorf("an archive's server has icons URL %q", s.IconsURL)
 	}
 }

@@ -43,6 +43,7 @@ func TestParseServer(t *testing.T) {
 		if got := [2]string{s.IconsURL, s.WebVaultHost}; got != want {
 			t.Errorf("ParseServer(%q) icons = %v, want %v", in, got, want)
 		}
+		s.IconsURL = "" // never taken from an archive
 		if back := ServerOf(s.archiveInfo()); back != s {
 			t.Errorf("ServerOf(archive of %q) = %+v, want %+v", in, back, s)
 		}
