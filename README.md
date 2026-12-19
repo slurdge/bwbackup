@@ -15,15 +15,14 @@ self-hosted Bitwarden server), and mirror it into a KeePass database.
 $ export BWBACKUP_CLIENT_ID=user.xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 $ export BWBACKUP_CLIENT_SECRET=...
 $ bwbackup backup --server eu --output-dir /backups
-Backup written: /backups/me@example.com@bitwarden.eu-20261218-143005.bwbak.zip
+Backup written: /backups/me@example.com@bitwarden.eu-20260101-120000.bwbak.zip
   412 items, 23 folders, 4 shared folders, 1 shared vaults, 7/7 attachments
 ```
 
 `backup` logs in with a **personal API key** when `--client-id` (or
 `BWBACKUP_CLIENT_ID`) is given; the secret is read from
 `BWBACKUP_CLIENT_SECRET`, or asked for. To get the key, in the web vault,
-open Account settings → Security → Keys → View API key. Vaultwarden
-shows it in the same place. This login skips two-factor authentication and
+open Account settings → Security → Keys → View API key. This login skips two-factor authentication and
 needs no master password, so backups can run unattended (cron, scheduled
 task, container). Each key belongs to one account, so back up each account
 with its own key.
@@ -39,7 +38,7 @@ Two-step login code (authenticator app): 123456
 ```
 
 When the server asks, it prompts for a two-step login code (authenticator
-app, email or YubiKey) or for the code bitwarden.com emails to verify a new
+app, email or security key) or for the code bitwarden.com emails to verify a new
 device. This needs a terminal, and two-step login is never remembered. Duo
 and passkeys need a browser, so accounts that only have those need an API key.
 
