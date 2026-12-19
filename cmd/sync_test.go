@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -176,6 +177,27 @@ func TestSyncOwnPassword(t *testing.T) {
 	}
 	if name := db.Content.Root.Groups[0].Groups[0].Name; name != "BW" {
 		t.Errorf("mirror group %q", name)
+	}
+}
+
+func TestSyncWarnsOnReusedMasterPassword(t *testing.T) {
+	src := syncArchive(t)
+	kdbx := filepath.Join(t.TempDir(), "v.kdbx")
+	if err := keepass.Save(keepass.New(src.master, keepass.Argon2{MemoryMiB: 1, Iterations: 1, Parallelism: 1}), kdbx); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	typed := func(bool) (string, error) { return src.master, nil }
+	for name, password := range map[string]func(bool) (string, error){"enter": reuseMaster, "typed": typed} {
+		log.Reset()
+		if err := mirrorInto(kdbx, src, syncOptions{}, password, &strings.Builder{}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(log.String(), "easier to guess") {
+			t.Errorf("%s: no warning about the weak file, log: %s", name, log.String())
+		}
 	}
 }
 

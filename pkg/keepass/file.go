@@ -94,7 +94,7 @@ func checkFormat(h *kp.DBHeader) error {
 	case bytes.Equal(id, kp.KdfArgon2), bytes.Equal(id, kp.KdfAES3), bytes.Equal(id, kp.KdfAES4):
 		return nil
 	case bytes.Equal(id, kdfArgon2id):
-		return errors.New("the file's key derivation is Argon2id, which this version cannot compute; switch it to Argon2d (KeePassXC: Database > Database Settings > Security > Encryption Settings)")
+		return errors.New("the file's key derivation is Argon2id, which this version cannot compute yet; mirror into another file with --to")
 	default:
 		return fmt.Errorf("unknown key derivation function %x", id)
 	}
@@ -107,16 +107,16 @@ func WeakerThan(db *kp.Database, account bwarchive.KDF) string {
 	if !bytes.Equal(p.UUID, kp.KdfArgon2) {
 		return "the KeePass file derives its key with AES-KDF, which is far cheaper to attack than Argon2"
 	}
+	// Parallelism is not compared: fewer lanes slow the user down, not an
+	// attacker, whose cost is the memory times the passes over it.
 	mem, iter := int(p.Memory>>20), int(p.Iterations)
+	wantMem, wantIter, whose := DefaultArgon2.MemoryMiB, DefaultArgon2.Iterations, "the minimum of"
 	if account.Type == bwarchive.KDFArgon2id && account.Memory != nil {
-		if mem < *account.Memory || iter < account.Iterations {
-			return fmt.Sprintf("the KeePass file uses Argon2 with %d MiB and %d iterations, less than the account's %d MiB and %d iterations",
-				mem, iter, *account.Memory, account.Iterations)
-		}
-		return ""
+		wantMem, wantIter, whose = *account.Memory, account.Iterations, "the account's"
 	}
-	if mem < DefaultArgon2.MemoryMiB {
-		return fmt.Sprintf("the KeePass file uses Argon2 with only %d MiB of memory", mem)
+	if mem < wantMem || iter < wantIter {
+		return fmt.Sprintf("the KeePass file uses Argon2 with %d MiB and %d iterations, less than %s %d MiB and %d iterations",
+			mem, iter, whose, wantMem, wantIter)
 	}
 	return ""
 }

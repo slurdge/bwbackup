@@ -209,8 +209,8 @@ make it easier to guess. Opening an existing file whose settings are weaker
 with the master password prints a warning.
 
 Existing files must be KDBX 4, with Argon2d or AES-KDF (Argon2id cannot be
-read yet; KeePassXC can switch a file to Argon2d), and their recycle bin must
-be on. The previous version of the file is kept as `.bak`.
+read yet: mirror into another file with `--to` rather than weakening the
+file's key derivation), and their recycle bin must be on. The previous version of the file is kept as `.bak`.
 
 Mirroring straight into your main KeePass file (with `--group`, to keep the
 mirror apart from your own entries) is the simplest. If you merge a

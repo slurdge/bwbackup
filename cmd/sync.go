@@ -326,14 +326,14 @@ func mirrorInto(path string, src *source, opts syncOptions, password func(newFil
 		if err != nil {
 			return err
 		}
-		reuse := pw == ""
-		if reuse {
+		if pw == "" {
 			pw = src.master
 		}
 		if db, err = keepass.Open(path, pw); err != nil {
 			return err
 		}
-		if why := keepass.WeakerThan(db, src.kdf); reuse && why != "" {
+		// Typing the master password reuses it as much as pressing Enter.
+		if why := keepass.WeakerThan(db, src.kdf); pw == src.master && why != "" {
 			slog.Warn("the KeePass file makes the master password easier to guess than Bitwarden does: " + why +
 				". Use another KeePass password, or raise its key derivation settings (KeePassXC: Database > Database Settings > Security)")
 		}
