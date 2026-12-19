@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/png"
 )
 
 // icoMagic starts every ICO file: reserved 0, type 1 (icon).
@@ -48,7 +47,8 @@ func decodeICO(data []byte) (image.Image, error) {
 		return nil, errors.New("no image in the ICO file")
 	}
 	if bytes.HasPrefix(best, []byte("\x89PNG")) {
-		return png.Decode(bytes.NewReader(best))
+		img, _, err := decode(best)
+		return img, err
 	}
 	return decodeDIB(best)
 }

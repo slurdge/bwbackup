@@ -151,12 +151,20 @@ func Save(db *kp.Database, path string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(path); err == nil {
-		if err := os.Rename(path, path+".bak"); err != nil {
-			return err
-		}
+	if _, err := os.Stat(path); err != nil {
+		return os.Rename(tmp.Name(), path)
 	}
-	return os.Rename(tmp.Name(), path)
+	bak := path + ".bak"
+	if err := os.Rename(path, bak); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		if rerr := os.Rename(bak, path); rerr != nil {
+			return fmt.Errorf("%w; the previous file is now %s", err, bak)
+		}
+		return err
+	}
+	return nil
 }
 
 func random(n int) []byte {

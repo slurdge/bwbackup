@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/slurdge/bwbackup/pkg/bwarchive"
 )
 
 // clientName and clientVersion are sent as Bitwarden-Client-Name/-Version.
@@ -32,8 +34,8 @@ const (
 
 // Response size limits, to fail cleanly on a misbehaving server.
 const (
-	maxSmallBody = 4 << 20 // token, prelogin, attachment metadata
-	maxSyncBody  = 1 << 30 // the whole vault
+	maxSmallBody = 4 << 20               // token, prelogin, attachment metadata
+	maxSyncBody  = bwarchive.MaxFileSize // the whole vault, stored as one archive file
 )
 
 // Client is a Bitwarden API client. Create it with New.

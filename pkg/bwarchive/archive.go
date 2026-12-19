@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,6 +33,13 @@ const FormatVersion = 1
 
 // Extension is the file extension of backup archives.
 const Extension = ".bwbak.zip"
+
+// Size limits for reading an archive, which may have been tampered with: a
+// small zip can expand to more than memory or disk can hold.
+const (
+	MaxFileSize     = 1 << 30  // any file but the manifest: the vault or one attachment
+	maxManifestSize = 16 << 20 // records a few hundred bytes per attachment
+)
 
 // Well-known file names inside an archive.
 const (
@@ -155,9 +163,10 @@ type Writer struct {
 }
 
 // Create starts a new archive that will be written to path. It refuses to
-// overwrite an existing file.
+// overwrite an existing file, now and again when Commit moves the archive in
+// place.
 func Create(path string) (*Writer, error) {
-	if _, err := os.Stat(path); err == nil {
+	if _, err := os.Stat(path); err == nil { // fail early; Commit is what guarantees it
 		return nil, fmt.Errorf("bwarchive: %s already exists", path)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
@@ -233,12 +242,10 @@ func (w *Writer) Commit(m *Manifest) error {
 	}
 	w.done = true
 	if err == nil {
-		if _, serr := os.Stat(w.path); serr == nil {
+		err = renameNoReplace(w.tmp.Name(), w.path)
+		if errors.Is(err, fs.ErrExist) {
 			err = fmt.Errorf("bwarchive: %s already exists", w.path)
 		}
-	}
-	if err == nil {
-		err = os.Rename(w.tmp.Name(), w.path)
 	}
 	if err != nil {
 		os.Remove(w.tmp.Name())
@@ -271,7 +278,7 @@ func Open(path string) (*Archive, error) {
 		return nil, err
 	}
 	a := &Archive{zr: zr, byPath: map[string]File{}}
-	data, err := a.readRaw(ManifestFile)
+	data, err := a.readRaw(ManifestFile, maxManifestSize)
 	if err == nil {
 		err = json.Unmarshal(data, &a.Manifest)
 	}
@@ -283,6 +290,10 @@ func Open(path string) (*Archive, error) {
 		return nil, fmt.Errorf("bwarchive: %s: %w", path, err)
 	}
 	for _, f := range a.Manifest.Files {
+		if f.Size < 0 || f.Size > MaxFileSize {
+			zr.Close()
+			return nil, fmt.Errorf("bwarchive: %s: %s declares %d bytes, more than the %d allowed", path, f.Path, f.Size, MaxFileSize)
+		}
 		a.byPath[f.Path] = f
 	}
 	return a, nil
@@ -298,7 +309,7 @@ func (a *Archive) ReadFile(name string) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("bwarchive: %s is not in the manifest", name)
 	}
-	data, err := a.readRaw(name)
+	data, err := a.readRaw(name, f.Size)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +344,7 @@ func (a *Archive) Verify() error {
 			return fmt.Errorf("bwarchive: %s: %w", f.Path, err)
 		}
 		h := sha256.New()
-		n, err := io.Copy(h, zf)
+		n, err := io.Copy(h, io.LimitReader(zf, f.Size+1)) // more is a mismatch already
 		zf.Close()
 		if err != nil {
 			return fmt.Errorf("bwarchive: %s: %w", f.Path, err)
@@ -347,13 +358,19 @@ func (a *Archive) Verify() error {
 	return nil
 }
 
-func (a *Archive) readRaw(name string) ([]byte, error) {
+// readRaw returns the content of name, failing if it holds more than limit
+// bytes.
+func (a *Archive) readRaw(name string, limit int64) ([]byte, error) {
 	f, err := a.zr.Open(name)
 	if err != nil {
 		return nil, fmt.Errorf("bwarchive: %s: %w", name, err)
 	}
 	defer f.Close()
-	return io.ReadAll(f)
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err == nil && int64(len(data)) > limit {
+		err = fmt.Errorf("bwarchive: %s holds more than %d bytes", name, limit)
+	}
+	return data, err
 }
 
 func check(f File, size int64, sum [sha256.Size]byte) error {

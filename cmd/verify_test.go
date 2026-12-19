@@ -5,7 +5,12 @@
 package cmd
 
 import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -102,5 +107,84 @@ func TestVerifyWrongPassword(t *testing.T) {
 	out, err := runVerify(t, writeArchive(t, v), "wrong")
 	if !errors.Is(err, bwcrypto.ErrWrongPassword) || out != "" {
 		t.Errorf("err = %v, output %q; want ErrWrongPassword and no output", err, out)
+	}
+}
+
+// editManifest rewrites the manifest of the archive at path with edit.
+func editManifest(t *testing.T, path string, edit func(*bwarchive.Manifest)) {
+	t.Helper()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, f := range zr.File {
+		r, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(r)
+		r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Name == bwarchive.ManifestFile {
+			var m bwarchive.Manifest
+			if err := json.Unmarshal(data, &m); err != nil {
+				t.Fatal(err)
+			}
+			edit(&m)
+			data, _ = json.Marshal(m)
+		}
+		w, _ := zw.Create(f.Name)
+		w.Write(data)
+	}
+	zr.Close()
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVerifyReconcilesAttachmentRecords(t *testing.T) {
+	v := testvault.New()
+	id := v.AddItem(testvault.Item{Type: vault.Login, Name: "x", Attachments: []testvault.Attachment{
+		{FileName: "a.txt", Content: []byte("a")}, {FileName: "b.txt", Content: []byte("b")}}})
+
+	for _, tc := range []struct {
+		name string
+		edit func(*bwarchive.Manifest)
+		want []string
+	}{
+		{"record dropped", func(m *bwarchive.Manifest) {
+			m.Attachments = m.Attachments[:1]
+		}, []string{"  attachment " + id + "/", ": not recorded in the manifest", "manifest: 2 attachment records recorded, 1 in the archive"}},
+		{"record repeated", func(m *bwarchive.Manifest) {
+			m.Attachments = append(m.Attachments, m.Attachments[0])
+		}, []string{"  attachment " + id + "/", ": recorded more than once in the manifest"}},
+		{"path changed", func(m *bwarchive.Manifest) {
+			m.Attachments[1].Path = m.Attachments[0].Path
+		}, []string{"  attachment " + id + "/", ": recorded at an unexpected path"}},
+		{"counts changed", func(m *bwarchive.Manifest) {
+			m.Counts.Ciphers, m.Counts.Folders = 5, 1
+		}, []string{"manifest: 5 items recorded, 1 in the archive", "manifest: 1 folders recorded, 0 in the archive"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeArchive(t, v)
+			editManifest(t, path, tc.edit)
+			out, err := runVerify(t, path, v.Password)
+			var exit *exitError
+			if !errors.As(err, &exit) || exit.code != exitPartial {
+				t.Fatalf("err = %v, want exit code %d\n%s", err, exitPartial, out)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("output lacks %q:\n%s", want, out)
+				}
+			}
+		})
 	}
 }

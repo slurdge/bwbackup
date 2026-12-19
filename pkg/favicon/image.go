@@ -17,6 +17,10 @@ import (
 // keeps a large favicon from weighing tens of kilobytes in the database.
 const MaxSize = 64
 
+// maxPixels bounds the size an image declares before it is decoded: a few
+// hundred bytes can declare a picture that takes gigabytes to decode.
+const maxPixels = 2048 * 2048
+
 // Normalize decodes an icon (PNG, ICO, JPEG, GIF or WebP; not SVG), scales it
 // down to MaxSize if larger, keeping its aspect ratio, and encodes it as PNG,
 // the format KeePass stores. A PNG that needs no scaling is returned as is:
@@ -28,7 +32,7 @@ func Normalize(data []byte) ([]byte, error) {
 	if bytes.HasPrefix(data, icoMagic) {
 		img, err = decodeICO(data)
 	} else {
-		img, format, err = image.Decode(bytes.NewReader(data))
+		img, format, err = decode(data)
 	}
 	if err != nil {
 		return nil, err
@@ -58,4 +62,17 @@ func Normalize(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// decode decodes an image in any registered format, once its declared size
+// is known to be reasonable.
+func decode(data []byte) (image.Image, string, error) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, "", err
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > maxPixels {
+		return nil, "", fmt.Errorf("image too large (%dx%d)", cfg.Width, cfg.Height)
+	}
+	return image.Decode(bytes.NewReader(data))
 }

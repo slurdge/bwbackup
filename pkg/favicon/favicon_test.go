@@ -9,11 +9,13 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -307,5 +309,25 @@ func TestFetch(t *testing.T) {
 	srv.Close() // unreachable: an error to retry, not ErrNoIcon
 	if _, err := f.Fetch(context.Background(), "good.example"); err == nil || errors.Is(err, ErrNoIcon) {
 		t.Errorf("unreachable server: %v, want an error to retry", err)
+	}
+}
+
+func TestNormalizeRejectsHugeDeclaredSize(t *testing.T) {
+	// A 1x1 PNG whose header claims 100000x100000 pixels: decoding it would
+	// allocate tens of gigabytes before failing.
+	p := encodePNG(t, testImage(1, 1))
+	binary.BigEndian.PutUint32(p[16:], 100000)
+	binary.BigEndian.PutUint32(p[20:], 100000)
+	binary.BigEndian.PutUint32(p[29:], crc32.ChecksumIEEE(p[12:29]))
+
+	ico := append([]byte{0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 32, 0}, make([]byte, 8)...)
+	binary.LittleEndian.PutUint32(ico[14:], uint32(len(p)))
+	binary.LittleEndian.PutUint32(ico[18:], uint32(len(ico)))
+	ico = append(ico, p...)
+
+	for name, data := range map[string][]byte{"PNG": p, "PNG in ICO": ico} {
+		if _, err := Normalize(data); err == nil || !strings.Contains(err.Error(), "too large") {
+			t.Errorf("%s: Normalize = %v, want too large", name, err)
+		}
 	}
 }

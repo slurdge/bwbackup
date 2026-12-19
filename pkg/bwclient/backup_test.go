@@ -318,3 +318,22 @@ func TestParseVaultSummaryPascalCase(t *testing.T) {
 		t.Errorf("summary = %+v, attachments %+v", v, atts)
 	}
 }
+
+func TestBackupRefusesOversizedAttachment(t *testing.T) {
+	defer func(old int64) { maxAttachment = old }(maxAttachment)
+	maxAttachment = int64(len(blobContent)) - 1
+
+	f := newFakeServer(t)
+	c := f.client(t)
+	s, err := c.LoginAPIKey(context.Background(), testClientID, testSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Backup(context.Background(), s, BackupOptions{OutputDir: t.TempDir(), Now: fixedNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := res.Manifest.Attachments[0]; a.Path != "" || !strings.Contains(a.Error, "larger than") {
+		t.Errorf("attachment = %+v, want refused as too large", a)
+	}
+}

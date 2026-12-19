@@ -191,3 +191,46 @@ func TestOpenRejectsUnknownFormat(t *testing.T) {
 		t.Errorf("Open = %v, want unsupported format", err)
 	}
 }
+
+func TestCommitRefusesToOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x"+Extension)
+	w, err := Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AddFile(SyncFile, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	// Another process creates the file between Create and Commit.
+	if err := os.WriteFile(path, []byte("theirs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Commit(&Manifest{}); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("Commit = %v, want already exists", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "theirs" {
+		t.Errorf("the existing file was overwritten: %q", got)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("directory holds %d entries, want only the existing file", len(entries))
+	}
+}
+
+func TestOpenRejectsOversizedContent(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good"+Extension)
+	writeSample(t, good)
+
+	huge := filepath.Join(dir, "huge-file"+Extension)
+	rewrite(t, good, huge, ManifestFile, []byte(`{"format":1,"files":[{"path":"sync.json","size":1099511627776}]}`))
+	if _, err := Open(huge); err == nil || !strings.Contains(err.Error(), "more than the") {
+		t.Errorf("Open = %v, want a declared size error", err)
+	}
+
+	big := filepath.Join(dir, "huge-manifest"+Extension)
+	rewrite(t, good, big, ManifestFile, append([]byte(`{"format":1}`), bytes.Repeat([]byte(" "), maxManifestSize)...))
+	if _, err := Open(big); err == nil || !strings.Contains(err.Error(), "holds more than") {
+		t.Errorf("Open = %v, want a manifest size error", err)
+	}
+}

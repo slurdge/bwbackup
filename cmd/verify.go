@@ -64,6 +64,7 @@ func verifyFile(path string, w io.Writer, password func(email string) (string, e
 		problems = append(problems, fmt.Sprintf("%s %s: %s", f.Kind, f.ID, f.Reason))
 	}
 	attOK, attSkipped := verifyAttachments(a, snap, &problems)
+	verifyCounts(m, snap, &problems)
 
 	var active, trashed, archived int
 	byType := map[vault.ItemType]int{}
@@ -117,45 +118,99 @@ func verifyFile(path string, w io.Writer, password func(email string) (string, e
 	return &exitError{code: exitPartial, err: fmt.Errorf("%d problem(s) found; see the list above", len(problems))}
 }
 
-// verifyAttachments decrypts every attachment stored in the archive, adding
-// a problem for each one that is missing or does not decrypt. Attachments of
-// items that already failed are not reported twice.
+// verifyAttachments checks that the manifest records every attachment the
+// vault lists exactly once, at its expected path, and decrypts each one stored
+// in the archive. It adds a problem for each one that is missing, recorded
+// twice or elsewhere, unknown to its item or that does not decrypt.
+// Attachments of items that already failed are not reported twice.
 func verifyAttachments(a *bwarchive.Archive, snap *vault.Snapshot, problems *[]string) (ok, skipped int) {
+	report := func(id, format string, args ...any) {
+		*problems = append(*problems, fmt.Sprintf("attachment %s: "+format, append([]any{id}, args...)...))
+	}
 	keys := map[string]vault.Attachment{}
+	var listed []string // in vault order, for a stable report
 	for _, it := range snap.Items {
 		for _, att := range it.Attachments {
-			keys[it.ID+"/"+att.ID] = att
+			id := it.ID + "/" + att.ID
+			keys[id] = att
+			listed = append(listed, id)
 		}
 	}
 	reported := map[string]bool{}
 	for _, f := range snap.Failed {
 		reported[f.ID] = true
 	}
+	recorded := map[string]bool{}
 	for _, rec := range a.Manifest.Attachments {
 		id := rec.CipherID + "/" + rec.AttachmentID
+		if recorded[id] {
+			report(id, "recorded more than once in the manifest")
+			continue
+		}
+		recorded[id] = true
 		switch {
 		case rec.Error == "skipped":
 			skipped++
 			continue
 		case rec.Path == "":
-			*problems = append(*problems, fmt.Sprintf("attachment %s: not in the archive (%s)", id, rec.Error))
+			report(id, "not in the archive (%s)", rec.Error)
 			continue
-		case reported[rec.CipherID] || reported[id]:
+		}
+		if want, err := bwarchive.AttachmentPath(rec.CipherID, rec.AttachmentID); err != nil || rec.Path != want {
+			report(id, "recorded at an unexpected path")
+			continue
+		}
+		if reported[rec.CipherID] || reported[id] {
 			continue
 		}
 		att, found := keys[id]
 		if !found {
-			*problems = append(*problems, fmt.Sprintf("attachment %s: its item does not list it", id))
+			report(id, "its item does not list it")
 			continue
 		}
 		_, err := decryptAttachment(a, rec, att)
 		if err != nil {
-			*problems = append(*problems, fmt.Sprintf("attachment %s: %v", id, err))
+			report(id, "%v", err)
 			continue
 		}
 		ok++
 	}
+	for _, id := range listed {
+		if !recorded[id] {
+			report(id, "not recorded in the manifest")
+		}
+	}
 	return ok, skipped
+}
+
+// verifyCounts compares the counts the manifest recorded at backup time with
+// what the archive holds, decrypted or not.
+func verifyCounts(m bwarchive.Manifest, snap *vault.Snapshot, problems *[]string) {
+	failed := map[string]int{}
+	for _, f := range snap.Failed {
+		failed[f.Kind]++
+	}
+	saved := 0
+	for _, r := range m.Attachments {
+		if r.Path != "" {
+			saved++
+		}
+	}
+	for _, c := range []struct {
+		what            string
+		recorded, found int
+	}{
+		{"items", m.Counts.Ciphers, len(snap.Items) + failed[vault.FailedItem]},
+		{"folders", m.Counts.Folders, len(snap.Folders) + failed[vault.FailedFolder]},
+		{"shared folders", m.Counts.Collections, len(snap.Collections) + failed[vault.FailedCollection]},
+		{"shared vaults", m.Counts.Organizations, len(snap.Organizations)},
+		{"attachment records", m.Counts.Attachments, len(m.Attachments)},
+		{"saved attachments", m.Counts.AttachmentsSaved, saved},
+	} {
+		if c.recorded != c.found {
+			*problems = append(*problems, fmt.Sprintf("manifest: %d %s recorded, %d in the archive", c.recorded, c.what, c.found))
+		}
+	}
 }
 
 // decryptAttachment returns the content of an attachment stored in the

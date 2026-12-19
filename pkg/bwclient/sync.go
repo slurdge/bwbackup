@@ -9,7 +9,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+
+	"github.com/slurdge/bwbackup/pkg/bwarchive"
 )
+
+// maxAttachment is the largest attachment downloaded: what an archive accepts
+// to read back. Bitwarden itself stores at most 500 MB. A variable for tests.
+var maxAttachment int64 = bwarchive.MaxFileSize
 
 // Sync returns the whole vault exactly as the server sent it (still
 // encrypted), so that a backup stays readable by future versions of this
@@ -134,7 +140,11 @@ func (c *Client) DownloadAttachment(ctx context.Context, s *Session, a Attachmen
 	if err != nil {
 		return nil, err
 	}
-	if _, err = io.Copy(f, resp.Body); err == nil {
+	n, err := io.Copy(f, io.LimitReader(resp.Body, maxAttachment+1))
+	if err == nil && n > maxAttachment {
+		err = fmt.Errorf("download from %s: larger than %d bytes", u.Host, maxAttachment)
+	}
+	if err == nil {
 		_, err = f.Seek(0, io.SeekStart)
 	}
 	if err != nil {
