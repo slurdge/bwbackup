@@ -139,18 +139,27 @@ func keepIdentityFields(body []byte) ([]byte, error) {
 
 // Prelogin asks the server for the key-derivation settings of an account,
 // and its master-key salt when the server states one (empty otherwise).
-// Newer servers answer under the identity service, older ones under the API.
+// Current servers answer at /accounts/prelogin/password under the identity
+// service; older ones only at the now obsolete /accounts/prelogin, under the
+// identity service or, older still, under the API. Each is tried in turn while
+// the server answers that the route does not exist.
 func (c *Client) Prelogin(ctx context.Context, email string) (*bwarchive.KDF, string, error) {
 	in := map[string]string{"email": strings.ToLower(strings.TrimSpace(email))}
-	body, err := c.postJSON(ctx, c.server.IdentityURL+"/accounts/prelogin", in)
-	if err != nil {
+	var body []byte
+	var err error
+	for _, u := range []string{
+		c.server.IdentityURL + "/accounts/prelogin/password",
+		c.server.IdentityURL + "/accounts/prelogin",
+		c.server.APIURL + "/accounts/prelogin",
+	} {
+		body, err = c.postJSON(ctx, u, in)
 		var apiErr *APIError
 		if !errors.As(err, &apiErr) || (apiErr.Status != 404 && apiErr.Status != 405) {
-			return nil, "", fmt.Errorf("prelogin: %w", err)
+			break
 		}
-		if body, err = c.postJSON(ctx, c.server.APIURL+"/accounts/prelogin", in); err != nil {
-			return nil, "", fmt.Errorf("prelogin: %w", err)
-		}
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("prelogin: %w", err)
 	}
 	// Bitwarden is moving from the flat kdf* fields, to be removed, to
 	// kdfSettings and salt (PasswordPreloginResponseModel, PM-28143).

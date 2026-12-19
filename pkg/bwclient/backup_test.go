@@ -28,6 +28,7 @@ type fakeServer struct {
 
 	tokenJSON     string // returned by a successful login
 	syncJSON      string
+	preloginSalt  string // stated in the prelogin answer when not empty
 	preloginCalls int
 }
 
@@ -80,7 +81,7 @@ func (f *fakeServer) serveMain(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fmt.Fprint(w, f.tokenJSON)
-	case r.Method == "POST" && r.URL.Path == "/identity/accounts/prelogin":
+	case r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/identity/accounts/prelogin"):
 		http.NotFound(w, r) // an older server: prelogin lives under /api
 	case r.Method == "POST" && r.URL.Path == "/api/accounts/prelogin":
 		f.preloginCalls++
@@ -89,7 +90,11 @@ func (f *fakeServer) serveMain(w http.ResponseWriter, r *http.Request) {
 		if in.Email != "me@example.com" {
 			f.t.Errorf("prelogin for %q, want normalized email", in.Email)
 		}
-		fmt.Fprint(w, `{"kdf":0,"kdfIterations":600000,"kdfMemory":null,"kdfParallelism":null}`)
+		salt := "null"
+		if f.preloginSalt != "" {
+			salt = `"` + f.preloginSalt + `"`
+		}
+		fmt.Fprintf(w, `{"kdf":0,"kdfIterations":600000,"kdfMemory":null,"kdfParallelism":null,"salt":%s}`, salt)
 	case !authorized:
 		w.WriteHeader(401)
 	case r.Method == "GET" && r.URL.Path == "/api/sync":
@@ -151,8 +156,8 @@ func TestBackup(t *testing.T) {
 	if res.Manifest.Counts != want {
 		t.Errorf("counts = %+v, want %+v", res.Manifest.Counts, want)
 	}
-	if f.preloginCalls != 0 {
-		t.Error("prelogin called although the login response had the KDF")
+	if f.preloginCalls != 1 {
+		t.Errorf("prelogin calls = %d, want 1: the login response had no salt", f.preloginCalls)
 	}
 
 	a, err := bwarchive.Open(res.Path)
@@ -229,6 +234,41 @@ func TestBackupKDFSources(t *testing.T) {
 			t.Errorf("prelogin calls %d, KDF %+v", f.preloginCalls, res.Manifest.KDF)
 		}
 	})
+	t.Run("prelogin salt", func(t *testing.T) {
+		f := newFakeServer(t)
+		f.tokenJSON = `{"access_token":"` + testToken + `","Key":"2.a|b|c"}`
+		f.preloginSalt = "custom-salt"
+		c := f.client(t)
+		s, err := c.LoginAPIKey(context.Background(), testClientID, testSecret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := c.Backup(context.Background(), s, BackupOptions{OutputDir: t.TempDir(), Now: fixedNow})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := res.Manifest
+		if f.preloginCalls != 1 || m.KDF.Iterations != 600000 || m.Salt != "custom-salt" || m.SaltSource != bwarchive.SaltFromServer {
+			t.Errorf("prelogin calls %d, KDF %+v, salt %q (%s)", f.preloginCalls, m.KDF, m.Salt, m.SaltSource)
+		}
+	})
+	t.Run("login KDF with prelogin salt", func(t *testing.T) {
+		f := newFakeServer(t) // tokenWithKDF: flat KDF fields, no salt
+		f.preloginSalt = "custom-salt"
+		c := f.client(t)
+		s, err := c.LoginAPIKey(context.Background(), testClientID, testSecret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := c.Backup(context.Background(), s, BackupOptions{OutputDir: t.TempDir(), Now: fixedNow})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := res.Manifest
+		if f.preloginCalls != 1 || m.KDF.Type != 1 || m.KDF.Iterations != 3 || m.Salt != "custom-salt" || m.SaltSource != bwarchive.SaltFromServer {
+			t.Errorf("prelogin calls %d, KDF %+v, salt %q (%s)", f.preloginCalls, m.KDF, m.Salt, m.SaltSource)
+		}
+	})
 	t.Run("explicit unlock settings", func(t *testing.T) {
 		f := newFakeServer(t)
 		f.tokenJSON = `{"access_token":"` + testToken + `","Kdf":0,"KdfIterations":100000,
@@ -247,6 +287,9 @@ func TestBackupKDFSources(t *testing.T) {
 		m := res.Manifest
 		if m.KDF.Type != 1 || m.KDF.Iterations != 6 || *m.KDF.Memory != 32 || m.Salt != "custom-salt" || m.SaltSource != bwarchive.SaltFromServer {
 			t.Errorf("KDF %+v, salt %q (%s)", m.KDF, m.Salt, m.SaltSource)
+		}
+		if f.preloginCalls != 0 {
+			t.Error("prelogin called although the login response had the KDF and salt")
 		}
 	})
 }

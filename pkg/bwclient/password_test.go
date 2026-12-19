@@ -49,7 +49,7 @@ func newPwServer(t *testing.T, replies ...string) *pwServer {
 
 func (p *pwServer) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
-	case "/identity/accounts/prelogin":
+	case "/identity/accounts/prelogin/password": // a current server
 		fmt.Fprint(w, p.prelogin)
 	case "/identity/connect/token":
 		r.ParseForm()
@@ -210,6 +210,58 @@ func TestLoginPasswordErrors(t *testing.T) {
 			}
 			if pr.chose != nil {
 				t.Errorf("asked to choose among %v", pr.chose)
+			}
+		})
+	}
+}
+
+// TestPreloginRoutes checks that the current prelogin route is tried first and
+// the obsolete ones only while the server says the route does not exist.
+func TestPreloginRoutes(t *testing.T) {
+	const (
+		current  = "/identity/accounts/prelogin/password"
+		identity = "/identity/accounts/prelogin"
+		api      = "/api/accounts/prelogin"
+	)
+	for _, tc := range []struct {
+		name    string
+		status  map[string]int // the routes the server has, and their status
+		want    []string       // the routes requested, in order
+		wantErr bool
+	}{
+		{"current server", map[string]int{current: 200, identity: 200, api: 200}, []string{current}, false},
+		{"identity only", map[string]int{identity: 200}, []string{current, identity}, false},
+		{"api only", map[string]int{api: 200}, []string{current, identity, api}, false},
+		{"method not allowed", map[string]int{current: 405, identity: 200}, []string{current, identity}, false},
+		{"server error", map[string]int{current: 500, identity: 200}, []string{current}, true},
+		{"no route", map[string]int{}, []string{current, identity, api}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = append(got, r.URL.Path)
+				status, ok := tc.status[r.URL.Path]
+				if !ok {
+					http.NotFound(w, r)
+					return
+				}
+				w.WriteHeader(status)
+				fmt.Fprint(w, `{"kdfSettings":{"kdfType":0,"iterations":5000},"salt":"S"}`)
+			}))
+			defer srv.Close()
+			s, err := ParseServer(srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kdf, salt, err := New(s, NewDevice()).Prelogin(context.Background(), "Me@Example.com")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, want error %v", err, tc.wantErr)
+			}
+			if !tc.wantErr && (kdf.Iterations != 5000 || salt != "S") {
+				t.Errorf("kdf %+v, salt %q", kdf, salt)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("requested %v, want %v", got, tc.want)
 			}
 		})
 	}

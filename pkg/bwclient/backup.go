@@ -133,8 +133,9 @@ type Vault struct {
 }
 
 // FetchVault fetches the vault, still encrypted, with the key-derivation
-// settings and salt that decrypt it: those of the login response, else the
-// server's prelogin settings and the normalized email.
+// settings and salt that decrypt it. Each comes from the login response when
+// it has it, else from the server's prelogin answer; the salt falls back to
+// the normalized email only when neither states one.
 func (c *Client) FetchVault(ctx context.Context, s *Session) (*Vault, error) {
 	syncJSON, err := c.Sync(ctx, s)
 	if err != nil {
@@ -144,17 +145,23 @@ func (c *Client) FetchVault(ctx context.Context, s *Session) (*Vault, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &Vault{SyncJSON: syncJSON, Summary: summary, Salt: s.Salt, SaltFromServer: s.Salt != ""}
+	kdf, salt := s.KDF, s.Salt
+	if kdf == nil || salt == "" {
+		preKDF, preSalt, err := c.Prelogin(ctx, summary.Profile.Email)
+		if err != nil {
+			return nil, err
+		}
+		if kdf == nil {
+			kdf = preKDF
+		}
+		if salt == "" {
+			salt = preSalt
+		}
+	}
+	v := &Vault{SyncJSON: syncJSON, Summary: summary, KDF: *kdf, Salt: salt, SaltFromServer: salt != ""}
 	if v.Salt == "" {
 		v.Salt = strings.ToLower(strings.TrimSpace(summary.Profile.Email))
 	}
-	kdf := s.KDF
-	if kdf == nil {
-		if kdf, _, err = c.Prelogin(ctx, summary.Profile.Email); err != nil {
-			return nil, err
-		}
-	}
-	v.KDF = *kdf
 	return v, nil
 }
 

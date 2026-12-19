@@ -58,7 +58,7 @@ const (
 // Salt sources recorded in Manifest.SaltSource.
 const (
 	SaltFromEmail  = "email"  // normalized email, the historical default
-	SaltFromServer = "server" // stated by the server in UserDecryptionOptions
+	SaltFromServer = "server" // stated by the server: login response or prelogin
 )
 
 // Server identifies the Bitwarden server a backup was taken from.
