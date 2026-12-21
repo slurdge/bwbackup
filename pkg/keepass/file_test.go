@@ -102,22 +102,22 @@ func TestCostAndWeakness(t *testing.T) {
 	}
 
 	db := New("pw", Cost(argon))
-	if why := WeakerThan(db, argon); why != "" {
+	if why, weaker := WeakerThan(db, argon); weaker {
 		t.Errorf("a file at the account's cost is weaker: %s", why)
 	}
 	weak := New("pw", Argon2{MemoryMiB: 64, Iterations: 3, Parallelism: 4})
-	if why := WeakerThan(weak, argon); !strings.Contains(why, "64 MiB and 3 iterations") {
+	if why, weaker := WeakerThan(weak, argon); !weaker || !strings.Contains(why, "64 MiB and 3 iterations") {
 		t.Errorf("WeakerThan = %q", why)
 	}
-	if why := WeakerThan(weak, pbkdf2); why != "" {
+	if why, weaker := WeakerThan(weak, pbkdf2); weaker {
 		t.Errorf("64 MiB against PBKDF2: %q", why)
 	}
 	oneIter := New("pw", Argon2{MemoryMiB: 64, Iterations: 1, Parallelism: 4})
-	if why := WeakerThan(oneIter, pbkdf2); !strings.Contains(why, "64 MiB and 1 iterations") {
+	if why, weaker := WeakerThan(oneIter, pbkdf2); !weaker || !strings.Contains(why, "64 MiB and 1 iterations") {
 		t.Errorf("one iteration against PBKDF2: %q", why)
 	}
 	weak.Header.FileHeaders.KdfParameters.UUID = kp.KdfAES4
-	if why := WeakerThan(weak, pbkdf2); !strings.Contains(why, "AES-KDF") {
+	if why, weaker := WeakerThan(weak, pbkdf2); !weaker || !strings.Contains(why, "AES-KDF") {
 		t.Errorf("WeakerThan = %q", why)
 	}
 }

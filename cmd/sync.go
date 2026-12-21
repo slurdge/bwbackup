@@ -172,7 +172,12 @@ func loadVault(ctx context.Context) (*source, error) {
 			return promptSecret("Master password of "+printable(email), masterPasswordHint)
 		})
 	}
+	return serverSource(ctx)
+}
 
+// serverSource logs in to the server and decrypts the vault it serves.
+// Attachments are downloaded when asked for.
+func serverSource(ctx context.Context) (*source, error) {
 	server, err := bwclient.ParseServer(config.String("server"))
 	if err != nil {
 		return nil, err
@@ -332,7 +337,7 @@ func mirrorInto(path string, src *source, opts syncOptions, password func(newFil
 			return err
 		}
 		// Typing the master password reuses it as much as pressing Enter.
-		if why := keepass.WeakerThan(db, src.kdf); pw == src.master && why != "" {
+		if why, weaker := keepass.WeakerThan(db, src.kdf); pw == src.master && weaker {
 			slog.Warn("the KeePass file makes the master password easier to guess than Bitwarden does: " + why +
 				". Use another KeePass password, or raise its key derivation settings (KeePassXC: Database > Database Settings > Security)")
 		}

@@ -100,12 +100,12 @@ func checkFormat(h *kp.DBHeader) error {
 	}
 }
 
-// WeakerThan returns why guessing a password is cheaper against the file's
-// key derivation than against the account's, or "" if it is not.
-func WeakerThan(db *kp.Database, account bwarchive.KDF) string {
+// WeakerThan reports whether guessing a password is cheaper against the
+// file's key derivation than against the account's, and if so, why.
+func WeakerThan(db *kp.Database, account bwarchive.KDF) (why string, weaker bool) {
 	p := db.Header.FileHeaders.KdfParameters
 	if !bytes.Equal(p.UUID, kp.KdfArgon2) {
-		return "the KeePass file derives its key with AES-KDF, which is far cheaper to attack than Argon2"
+		return "the KeePass file derives its key with AES-KDF, which is far cheaper to attack than Argon2", true
 	}
 	// Parallelism is not compared: fewer lanes slow the user down, not an
 	// attacker, whose cost is the memory times the passes over it.
@@ -116,9 +116,9 @@ func WeakerThan(db *kp.Database, account bwarchive.KDF) string {
 	}
 	if mem < wantMem || iter < wantIter {
 		return fmt.Sprintf("the KeePass file uses Argon2 with %d MiB and %d iterations, less than %s %d MiB and %d iterations",
-			mem, iter, whose, wantMem, wantIter)
+			mem, iter, whose, wantMem, wantIter), true
 	}
-	return ""
+	return "", false
 }
 
 // Save encrypts db into path. Every save uses a fresh master seed, nonce,
