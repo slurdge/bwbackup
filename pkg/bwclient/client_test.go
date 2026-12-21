@@ -5,6 +5,7 @@ package bwclient
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,7 +75,8 @@ func TestCheckRedirect(t *testing.T) {
 		{"download to http", req("GET", "https://a.example/att", ""), req("GET", "http://blob.example/att", ""), true},
 		{"local http", req("GET", "http://localhost/att", ""), req("GET", "http://127.0.0.1/att", ""), false},
 		{"local http to remote http", req("GET", "http://localhost/att", ""), req("GET", "http://blob.example/att", ""), true},
-		{"https to local http", req("GET", "https://a.example/att", ""), req("GET", "http://[::1]/att", ""), false},
+		{"remote https to local http", req("GET", "https://a.example/att", ""), req("GET", "http://[::1]/att", ""), true},
+		{"local https to local http", req("GET", "https://localhost/att", ""), req("GET", "http://[::1]/att", ""), false},
 	}
 	for _, tt := range tests {
 		err := checkRedirect(tt.to, []*http.Request{tt.from})
@@ -106,5 +108,29 @@ func TestDownloadNeedsHTTPS(t *testing.T) {
 		AttachmentInfo{CipherID: "c", ID: "a1"})
 	if err == nil || !strings.Contains(err.Error(), "not https") || strings.Contains(err.Error(), "secret") {
 		t.Errorf("err = %v, want a refusal without the signed token", err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestDownloadNotLocalFromRemote checks that a remote server cannot make this
+// tool fetch a plain http link to a service on this machine.
+func TestDownloadNotLocalFromRemote(t *testing.T) {
+	var requested []string
+	c := New(Server{APIURL: "https://remote.example/api"}, NewDevice())
+	c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requested = append(requested, r.URL.String())
+		return &http.Response{StatusCode: http.StatusOK, Request: r,
+			Body: io.NopCloser(strings.NewReader(`{"url":"http://127.0.0.1:8080/admin"}`))}, nil
+	})
+	_, err := c.DownloadAttachment(context.Background(), &Session{accessToken: "t"},
+		AttachmentInfo{CipherID: "c", ID: "a1"})
+	if err == nil || !strings.Contains(err.Error(), "not https") {
+		t.Errorf("err = %v, want a refusal", err)
+	}
+	if len(requested) != 1 {
+		t.Errorf("requested %q, want only the attachment metadata", requested)
 	}
 }

@@ -83,9 +83,20 @@ func privateURL(u *url.URL) bool {
 	if u.Scheme == "https" {
 		return true
 	}
-	if u.Scheme != "http" {
-		return false
-	}
+	return u.Scheme == "http" && loopbackURL(u)
+}
+
+// localHTTPFrom reports whether u, a URL privateURL accepts, is plain http
+// (hence to this machine) while origin is elsewhere: a remote server must not
+// make this tool send requests to local services. Over https such a request
+// fails certificate verification before anything is sent.
+func localHTTPFrom(u, origin *url.URL) bool {
+	return u.Scheme == "http" && !loopbackURL(origin)
+}
+
+// loopbackURL reports whether u names this machine (localhost, 127.0.0.0/8,
+// ::1).
+func loopbackURL(u *url.URL) bool {
 	host := u.Hostname()
 	if strings.EqualFold(host, "localhost") {
 		return true

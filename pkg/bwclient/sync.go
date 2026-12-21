@@ -104,14 +104,15 @@ func (c *Client) DownloadAttachment(ctx context.Context, s *Session, a Attachmen
 	if err != nil {
 		return nil, fmt.Errorf("invalid download URL: %w", err)
 	}
+	base, err := url.Parse(c.server.APIURL)
+	if err != nil {
+		return nil, err
+	}
 	if !u.IsAbs() { // Vaultwarden may return a path relative to the server
-		base, err := url.Parse(c.server.APIURL)
-		if err != nil {
-			return nil, err
-		}
 		u = base.ResolveReference(u)
 	}
-	if !privateURL(u) { // the query string is often a signed access token
+	// The query string is often a signed access token.
+	if !privateURL(u) || localHTTPFrom(u, base) {
 		return nil, fmt.Errorf("refused download URL on %s: not https", u.Host)
 	}
 
