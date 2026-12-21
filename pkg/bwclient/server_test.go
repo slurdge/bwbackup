@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -114,5 +115,27 @@ func TestLoadOrCreateDevice(t *testing.T) {
 	}
 	if _, err := LoadOrCreateDevice(dir); err == nil {
 		t.Error("empty device file accepted")
+	}
+}
+
+// TestParseErrorTwoFactorProviders checks that the account's two-step login
+// methods are read from TwoFactorProviders2, or from the older
+// TwoFactorProviders list when a server sends only that.
+func TestParseErrorTwoFactorProviders(t *testing.T) {
+	tests := []struct {
+		name, body string
+		want       []int
+	}{
+		{"current", `{"TwoFactorProviders":["0","1"],"TwoFactorProviders2":{"1":{"Email":"m***@example.com"},"0":null}}`, []int{0, 1}},
+		{"legacy strings", `{"TwoFactorProviders":["0","1"]}`, []int{0, 1}},
+		{"legacy numbers", `{"TwoFactorProviders":[1,0]}`, []int{0, 1}},
+		{"legacy unreadable entry", `{"TwoFactorProviders":[0,"x","7"]}`, []int{0, 7}},
+		{"current wins", `{"TwoFactorProviders":["0","1"],"TwoFactorProviders2":{"1":null}}`, []int{1}},
+	}
+	for _, tt := range tests {
+		e := parseError(400, []byte(tt.body))
+		if !errors.Is(e, ErrTwoFactorRequired) || !slices.Equal(e.TwoFactorProviders, tt.want) {
+			t.Errorf("%s: %v with providers %v, want %v", tt.name, e, e.TwoFactorProviders, tt.want)
+		}
 	}
 }

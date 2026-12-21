@@ -84,7 +84,20 @@ func parseError(status int, body []byte) *APIError {
 		// and Vaultwarden: {"0": null, "1": {"Email": "m***@example.com"}}.
 		var providers map[string]json.RawMessage
 		_ = json.Unmarshal(r.TwoFactorProviders2, &providers)
+		var ids []string
 		for k := range providers {
+			ids = append(ids, k)
+		}
+		if !isPresent(r.TwoFactorProviders2) {
+			// The older list, which servers still send alongside: provider
+			// numbers as strings, ["0","1"], or as numbers.
+			var list []json.RawMessage
+			_ = json.Unmarshal(r.TwoFactorProviders, &list)
+			for _, v := range list {
+				ids = append(ids, strings.Trim(string(v), `"`))
+			}
+		}
+		for _, k := range ids {
 			if n, err := strconv.Atoi(k); err == nil {
 				e.TwoFactorProviders = append(e.TwoFactorProviders, n)
 			}
