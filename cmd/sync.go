@@ -169,7 +169,7 @@ type source struct {
 func loadVault(ctx context.Context) (*source, error) {
 	if path := config.String("from"); path != "" {
 		return archiveSource(path, func(email string) (string, error) {
-			return promptSecret("Master password of "+email, masterPasswordHint)
+			return promptSecret("Master password of "+printable(email), masterPasswordHint)
 		})
 	}
 
@@ -377,7 +377,7 @@ func mirrorInto(path string, src *source, opts syncOptions, password func(newFil
 	case opts.DryRun:
 		fmt.Fprintf(w, "Dry run, nothing written: %s\n", path)
 		for _, c := range report.Changes {
-			fmt.Fprintf(w, "  %-10s%s\n", c.Action, c.Title)
+			fmt.Fprintf(w, "  %-10s%s\n", c.Action, printable(c.Title))
 		}
 	case report.Modified:
 		if err := keepass.Save(db, path); err != nil {

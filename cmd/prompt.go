@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/term"
 )
@@ -54,4 +56,16 @@ func readSecret(label, hint string) (string, error) {
 	b, err := term.ReadPassword(int(os.Stdin.Fd()))
 	fmt.Fprintln(os.Stderr)
 	return string(b), err
+}
+
+// printable returns s with the characters that are not graphic (control
+// characters, terminal escape sequences, bidirectional overrides) escaped as
+// in Go source, so that text from an archive, a server or a shared vault
+// cannot drive the terminal or disguise a prompt. Other text is unchanged.
+func printable(s string) string {
+	if !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsGraphic(r) }) {
+		return s
+	}
+	q := strconv.QuoteToGraphic(s)
+	return q[1 : len(q)-1]
 }

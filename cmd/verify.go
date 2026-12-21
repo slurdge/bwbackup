@@ -29,7 +29,7 @@ password is wrong.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return verifyFile(args[0], cmd.OutOrStdout(), func(email string) (string, error) {
-			return promptSecret("Master password of "+email, masterPasswordHint)
+			return promptSecret("Master password of "+printable(email), masterPasswordHint)
 		})
 	},
 }
@@ -93,7 +93,7 @@ func verifyFile(path string, w io.Writer, password func(email string) (string, e
 		fmt.Fprintf(w, "%-15s"+format+"\n", append([]any{label}, args...)...)
 	}
 	row("Archive", "%s", path)
-	row("Backup of", "%s on %s, %s", m.Email, m.Server.Name, m.CreatedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
+	row("Backup of", "%s on %s, %s", printable(m.Email), printable(m.Server.Name), m.CreatedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
 	row("Checksums", "OK (%d files)", len(m.Files))
 	row("Items", "%d decrypted: %d active, %d in trash, %d archived", len(snap.Items), active, trashed, archived)
 	if len(kinds) > 0 {
@@ -113,7 +113,7 @@ func verifyFile(path string, w io.Writer, password func(email string) (string, e
 	}
 	row("Problems", "%d", len(problems))
 	for _, p := range problems {
-		fmt.Fprintln(w, "  "+p)
+		fmt.Fprintln(w, "  "+printable(p))
 	}
 	return &exitError{code: exitPartial, err: fmt.Errorf("%d problem(s) found; see the list above", len(problems))}
 }

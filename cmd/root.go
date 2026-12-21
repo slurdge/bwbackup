@@ -67,7 +67,7 @@ func Execute() {
 	if err == nil {
 		os.Exit(exitOK)
 	}
-	fmt.Fprintln(os.Stderr, "Error:", err)
+	fmt.Fprintln(os.Stderr, "Error:", printable(err.Error()))
 	var e *exitError
 	if errors.As(err, &e) {
 		os.Exit(e.code)
