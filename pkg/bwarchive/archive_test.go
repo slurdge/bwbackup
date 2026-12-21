@@ -234,3 +234,20 @@ func TestOpenRejectsOversizedContent(t *testing.T) {
 		t.Errorf("Open = %v, want a manifest size error", err)
 	}
 }
+
+// TestCommitRefusesOversizedManifest checks that Commit does not write an
+// archive whose manifest Open would refuse.
+func TestCommitRefusesOversizedManifest(t *testing.T) {
+	dir := t.TempDir()
+	w, err := Create(filepath.Join(dir, "a"+Extension))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manifest{Attachments: []Attachment{{CipherID: "c", AttachmentID: "a", Error: strings.Repeat("x", maxManifestSize)}}}
+	if err := w.Commit(m); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("Commit = %v, want a manifest size error", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("directory holds %d entries, want none", len(entries))
+	}
+}

@@ -210,7 +210,7 @@ with the master password prints a warning.
 
 Existing files must be KDBX 4, with Argon2d or AES-KDF (Argon2id cannot be
 read yet: mirror into another file with `--to` rather than weakening the
-file's key derivation), and their recycle bin must be on. The previous version of the file is kept as `.bak`.
+file's key derivation), and their recycle bin must be on. The file is replaced in place: copy it first to keep the previous version.
 
 Mirroring straight into your main KeePass file (with `--group`, to keep the
 mirror apart from your own entries) is the simplest. If you merge a

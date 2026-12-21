@@ -124,7 +124,8 @@ func WeakerThan(db *kp.Database, account bwarchive.KDF) string {
 // Save encrypts db into path. Every save uses a fresh master seed, nonce,
 // key-derivation salt and inner stream key, as KeePass does, so that two
 // versions of the file never share a key stream. The previous file, if any,
-// is kept as path + ".bak". db is locked afterwards: Open it again to reuse it.
+// is replaced: keeping copies of it is left to the user. db is locked
+// afterwards: Open it again to reuse it.
 func Save(db *kp.Database, path string) error {
 	fh := db.Header.FileHeaders
 	fh.MasterSeed = random(len(fh.MasterSeed))
@@ -151,20 +152,7 @@ func Save(db *kp.Database, path string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(path); err != nil {
-		return os.Rename(tmp.Name(), path)
-	}
-	bak := path + ".bak"
-	if err := os.Rename(path, bak); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		if rerr := os.Rename(bak, path); rerr != nil {
-			return fmt.Errorf("%w; the previous file is now %s", err, bak)
-		}
-		return err
-	}
-	return nil
+	return os.Rename(tmp.Name(), path) // replaces path atomically, Windows included
 }
 
 func random(n int) []byte {

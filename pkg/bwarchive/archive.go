@@ -223,6 +223,9 @@ func (w *Writer) Commit(m *Manifest) error {
 	m.Format = FormatVersion
 	m.Files = append([]File(nil), w.files...)
 	data, err := json.MarshalIndent(m, "", "  ")
+	if err == nil && len(data) > maxManifestSize { // Open would refuse the archive
+		err = fmt.Errorf("bwarchive: manifest of %d bytes is larger than the %d allowed", len(data), maxManifestSize)
+	}
 	if err != nil {
 		w.Abort()
 		return err

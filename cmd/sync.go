@@ -68,7 +68,8 @@ The KeePass password is asked for; press Enter to use the master password.
 A new file is encrypted with ChaCha20 and Argon2d, at least as costly to
 attack as the account's own key derivation. Reusing the master password on an
 existing file whose settings are weaker prints a warning. Existing files must
-be KDBX 4, with Argon2d or AES-KDF; the previous version is kept as .bak.
+be KDBX 4, with Argon2d or AES-KDF. The file is replaced in place: copy it
+first to keep the previous version.
 
 Exit code 2 means the file was written but some items or attachments could
 not be decrypted or downloaded: their entries were left as they were.`,

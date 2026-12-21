@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/slurdge/bwbackup/pkg/bwarchive"
 )
@@ -30,6 +31,7 @@ type fakeServer struct {
 	syncJSON      string
 	preloginSalt  string // stated in the prelogin answer when not empty
 	preloginCalls int
+	missingBody   string // answered with 403 for a missing blob when not empty
 }
 
 const (
@@ -115,6 +117,11 @@ func (f *fakeServer) serveBlob(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/blob/a1" && r.URL.Query().Get("sig") == "x" {
 		fmt.Fprint(w, blobContent)
+		return
+	}
+	if f.missingBody != "" {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, f.missingBody)
 		return
 	}
 	http.NotFound(w, r)
@@ -336,4 +343,31 @@ func TestBackupRefusesOversizedAttachment(t *testing.T) {
 	if a := res.Manifest.Attachments[0]; a.Path != "" || !strings.Contains(a.Error, "larger than") {
 		t.Errorf("attachment = %+v, want refused as too large", a)
 	}
+}
+
+// TestBackupShortensRemoteErrors checks that a long error message from the
+// attachment host is cut before it goes into the manifest, which would
+// otherwise grow past what Open accepts.
+func TestBackupShortensRemoteErrors(t *testing.T) {
+	f := newFakeServer(t)
+	// "é" is two bytes: the cut must not split it.
+	f.missingBody = `{"message":"x` + strings.Repeat("é", maxSmallBody/4) + `"}`
+	c := f.client(t)
+	s, err := c.LoginAPIKey(context.Background(), testClientID, testSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Backup(context.Background(), s, BackupOptions{OutputDir: t.TempDir(), Now: fixedNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := res.Manifest.Attachments[1].Error
+	if !strings.HasPrefix(e, "HTTP 403: xéé") || len(e) > maxRecordedError+len("…") || !utf8.ValidString(e) {
+		t.Errorf("recorded error = %d bytes %.40q…, want the start of the message, valid UTF-8, at most %d bytes", len(e), e, maxRecordedError)
+	}
+	a, err := bwarchive.Open(res.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
 }

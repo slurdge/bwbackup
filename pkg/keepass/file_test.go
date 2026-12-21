@@ -33,8 +33,11 @@ func TestSaveAndOpen(t *testing.T) {
 	if err := Save(db, path); err != nil {
 		t.Fatal(err)
 	}
-	if bak, _ := os.ReadFile(path + ".bak"); !bytes.Equal(bak, first) {
-		t.Error("the previous file was not kept as .bak")
+	if again, _ := os.ReadFile(path); bytes.Equal(again, first) {
+		t.Error("the file was not replaced")
+	}
+	if _, err := os.Stat(path + ".bak"); err == nil {
+		t.Error("a .bak copy was made")
 	}
 	db, err = Open(path, "pw")
 	if err != nil {

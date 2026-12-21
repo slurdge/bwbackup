@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/slurdge/bwbackup/pkg/bwarchive"
 )
@@ -105,8 +106,8 @@ func (c *Client) Backup(ctx context.Context, s *Session, opts BackupOptions) (*B
 			case errors.As(err, &storeErr):
 				return nil, err
 			case err != nil:
-				slog.Warn("attachment not saved", "item", a.CipherID, "attachment", a.ID, "error", err)
-				rec.Error = err.Error()
+				rec.Error = shortError(err)
+				slog.Warn("attachment not saved", "item", a.CipherID, "attachment", a.ID, "error", rec.Error)
 				res.FailedAttachments++
 			default:
 				rec.Path = path
@@ -163,6 +164,24 @@ func (c *Client) FetchVault(ctx context.Context, s *Session) (*Vault, error) {
 		v.Salt = strings.ToLower(strings.TrimSpace(summary.Profile.Email))
 	}
 	return v, nil
+}
+
+// maxRecordedError bounds an error recorded in the manifest: the message may
+// come from a remote host, and the manifest has a size limit.
+const maxRecordedError = 512
+
+// shortError returns err's message cut to maxRecordedError bytes, on a UTF-8
+// boundary.
+func shortError(err error) string {
+	s := err.Error()
+	if len(s) <= maxRecordedError {
+		return s
+	}
+	cut := maxRecordedError
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 // errStore marks a failure to write into the archive, which ends the backup,
