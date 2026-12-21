@@ -61,7 +61,10 @@ func TestFromItem(t *testing.T) {
 			"Key fingerprint": {"SHA256:abc", false},
 		}},
 		{"Note", "", map[string]field{"Notes": {"line 1\nline 2", false}}},
-		{"Future", "", map[string]field{"Secret": {"s", true}, "Nested a": {"b", true}}},
+		{"Future", "", map[string]field{
+			"Secret": {"s", true}, "Nested a": {"b", true}, "Nested été": {"c", true},
+			"Codes 1": {"c1", true}, "Codes 3": {"c2", true}, "Odd field": {"x", true}, "Field": {"y", true},
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.item, func(t *testing.T) {

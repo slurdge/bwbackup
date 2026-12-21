@@ -88,7 +88,8 @@ func newSample(t *testing.T) *sample {
 	s.add(testvault.Item{Type: vault.SecureNote, Name: "Org note", OrganizationID: org, Content: map[string]any{"secureNote": map[string]any{"type": 0}}})
 	s.add(testvault.Item{Type: vault.Login, Name: "Old", Trashed: true, Content: map[string]any{"login": map[string]any{"password": "gone"}}})
 	s.add(testvault.Item{Type: 99, Name: "Future", Content: map[string]any{
-		"future": map[string]any{"secret": "s", "nested": map[string]any{"a": "b"}, "n": 3},
+		"future": map[string]any{"secret": "s", "nested": map[string]any{"a": "b", "Été": "c"}, "n": 3,
+			"codes": []any{"c1", 4, "c2"}, "odd": map[string]any{"": "x"}, "": "y"},
 	}})
 	return s
 }
@@ -133,16 +134,18 @@ func toItem(t *testing.T, e *kp.Entry) map[string]any {
 		for i, p := range parts {
 			p = strings.NewReplacer("~1", "/", "~0", "~").Replace(p)
 			obj, isObj := cur.(map[string]any)
-			if i == len(parts)-1 {
+			switch {
+			case i == len(parts)-1 && isObj:
 				obj[p] = e.GetContent(key)
-				break
-			}
-			if isObj {
+			case i == len(parts)-1: // a list, holding null in place of the value
+				n, _ := strconv.Atoi(p)
+				cur.([]any)[n] = e.GetContent(key)
+			case isObj:
 				if obj[p] == nil {
 					obj[p] = map[string]any{}
 				}
 				cur = obj[p]
-			} else {
+			default:
 				n, _ := strconv.Atoi(p)
 				cur = cur.([]any)[n]
 			}

@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/slurdge/bwbackup/pkg/vault"
 	kp "github.com/tobischo/gokeepasslib/v3"
@@ -283,17 +284,27 @@ type mapper struct {
 }
 
 // take moves the text value at p, if any, into a new field named after label.
+// A value in a list is replaced by null, so that the list keeps its indexes.
 func (m *mapper) take(p path, label string, protected bool) {
-	parent, ok := lookup(m.tree, p[:len(p)-1]).(map[string]any)
+	var s string
+	var ok bool
+	switch parent := lookup(m.tree, p[:len(p)-1]).(type) {
+	case map[string]any:
+		last, _ := p[len(p)-1].(string)
+		if s, ok = parent[last].(string); ok {
+			delete(parent, last)
+		}
+	case []any:
+		i, isIndex := p[len(p)-1].(int)
+		if isIndex && i < len(parent) {
+			if s, ok = parent[i].(string); ok {
+				parent[i] = nil
+			}
+		}
+	}
 	if !ok {
 		return
 	}
-	last := p[len(p)-1].(string)
-	s, ok := parent[last].(string)
-	if !ok {
-		return
-	}
-	delete(parent, last)
 	key := m.derive(label, s, protected)
 	m.fields[key] = p.pointer()
 	m.keys[p.pointer()] = key
@@ -385,14 +396,16 @@ func stringLeaves(v any, p path) []path {
 
 // label names a value from its path inside its type object:
 // "cardholderName" → "Cardholder name", ["uris", 1, "foo"] → "Uris 2 foo".
+// An empty key reads "field": ["a", ""] → "A field".
 func label(p path) string {
 	var parts []string
 	for _, s := range p {
 		switch s := s.(type) {
 		case string:
-			h := humanize(s)
+			h := humanize(cmp.Or(s, "field"))
 			if _, fixed := labels[s]; len(parts) > 0 && !fixed {
-				h = strings.ToLower(h[:1]) + h[1:]
+				r, n := utf8.DecodeRuneInString(h)
+				h = string(unicode.ToLower(r)) + h[n:]
 			}
 			parts = append(parts, h)
 		case int:

@@ -96,8 +96,10 @@ func lowerKeys(v any) any {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, child := range x {
-			r, n := utf8.DecodeRuneInString(k)
-			out[string(unicode.ToLower(r))+k[n:]] = lowerKeys(child)
+			if r, n := utf8.DecodeRuneInString(k); n > 0 { // "" stays ""
+				k = string(unicode.ToLower(r)) + k[n:]
+			}
+			out[k] = lowerKeys(child)
 		}
 		return out
 	case []any:
