@@ -23,16 +23,14 @@ const maxPixels = 2048 * 2048
 
 // Normalize decodes an icon (PNG, ICO, JPEG, GIF or WebP; not SVG), scales it
 // down to MaxSize if larger, keeping its aspect ratio, and encodes it as PNG,
-// the format KeePass stores. A PNG that needs no scaling is returned as is:
-// re-encoding would often make it larger.
+// the format KeePass stores.
 func Normalize(data []byte) ([]byte, error) {
 	var img image.Image
-	var format string
 	var err error
 	if bytes.HasPrefix(data, icoMagic) {
 		img, err = decodeICO(data)
 	} else {
-		img, format, err = decode(data)
+		img, _, err = decode(data)
 	}
 	if err != nil {
 		return nil, err
@@ -43,9 +41,6 @@ func Normalize(data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("empty image")
 	}
 	small := w <= MaxSize && h <= MaxSize
-	if small && format == "png" {
-		return data, nil
-	}
 	if !small {
 		if w >= h {
 			w, h = MaxSize, max(1, h*MaxSize/w)

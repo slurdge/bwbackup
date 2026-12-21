@@ -249,8 +249,14 @@ func TestNormalize(t *testing.T) {
 			t.Errorf("%s: %v, want %dx%d", tc.name, s, tc.w, tc.h)
 		}
 	}
-	if out, _ := Normalize(small); !bytes.Equal(out, small) {
-		t.Error("a small PNG was re-encoded")
+	marker := []byte("trailing data must not survive normalization")
+	tainted := append(bytes.Clone(small), marker...)
+	out, err := Normalize(tainted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(out, marker) {
+		t.Error("trailing data survived normalization")
 	}
 	for name, data := range map[string][]byte{
 		"SVG":     []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`),
@@ -265,6 +271,10 @@ func TestNormalize(t *testing.T) {
 
 func TestFetch(t *testing.T) {
 	icon := encodePNG(t, testImage(16, 16))
+	wantIcon, err := Normalize(icon)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var agent atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		agent.Store(r.UserAgent())
@@ -291,7 +301,7 @@ func TestFetch(t *testing.T) {
 	if len(got) != 6 {
 		t.Fatalf("%d results, want 6", len(got))
 	}
-	if r := got["good.example"]; r.Err != nil || !bytes.Equal(r.PNG, icon) {
+	if r := got["good.example"]; r.Err != nil || !bytes.Equal(r.PNG, wantIcon) {
 		t.Errorf("good: %v", r.Err)
 	}
 	for _, h := range []string{"svg.example", "huge.example", "slow.example", "missing.example"} {
