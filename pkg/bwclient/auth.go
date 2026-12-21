@@ -16,11 +16,6 @@ import (
 type Session struct {
 	accessToken string
 
-	// Identity is the login response with every token removed: the
-	// encrypted account keys and key-derivation settings, kept so a backup
-	// can be decrypted later.
-	Identity []byte
-
 	// KDF holds the key-derivation settings from the login response, if the
 	// server sent them.
 	KDF *bwarchive.KDF
@@ -98,43 +93,7 @@ func parseTokenResponse(body []byte) (*Session, error) {
 	if s.KDF == nil && r.Kdf != nil && r.KdfIterations != nil {
 		s.KDF = &bwarchive.KDF{Type: *r.Kdf, Iterations: *r.KdfIterations, Memory: r.KdfMemory, Parallelism: r.KdfParallelism}
 	}
-
-	identity, err := keepIdentityFields(body)
-	if err != nil {
-		return nil, fmt.Errorf("login: invalid response: %w", err)
-	}
-	s.Identity = identity
 	return s, nil
-}
-
-// identityFields are the login-response fields worth keeping in a backup.
-// It is an allow-list so that a token-like field added later is never saved.
-var identityFields = map[string]bool{
-	"key":                   true, // user key, encrypted with the master key
-	"privatekey":            true, // RSA private key, encrypted with the user key
-	"accountkeys":           true, // newer encrypted key set
-	"kdf":                   true,
-	"kdfiterations":         true,
-	"kdfmemory":             true,
-	"kdfparallelism":        true,
-	"userdecryptionoptions": true,
-	"forcepasswordreset":    true,
-	"resetmasterpassword":   true,
-	"object":                true,
-}
-
-func keepIdentityFields(body []byte) ([]byte, error) {
-	var all map[string]json.RawMessage
-	if err := json.Unmarshal(body, &all); err != nil {
-		return nil, err
-	}
-	kept := map[string]json.RawMessage{}
-	for k, v := range all {
-		if identityFields[strings.ToLower(k)] {
-			kept[k] = v
-		}
-	}
-	return json.MarshalIndent(kept, "", "  ")
 }
 
 // Prelogin asks the server for the key-derivation settings of an account,

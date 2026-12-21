@@ -53,7 +53,7 @@ func writeSample(t *testing.T, path string) Manifest {
 	if err := w.AddFile(SyncFile, []byte(`{"ciphers":[]}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.AddFile(IdentityFile, []byte(`{"Key":"2.x|y|z"}`)); err != nil {
+	if err := w.AddFile("identity.json", []byte(`{"Key":"2.x|y|z"}`)); err != nil { // as older versions wrote
 		t.Fatal(err)
 	}
 	if _, err := w.AddAttachment("c1", "a1", bytes.NewReader([]byte{2, 0, 1, 2, 3})); err != nil {
@@ -96,7 +96,7 @@ func TestRoundTrip(t *testing.T) {
 	if got, err := a.ReadAttachment("c1", "a1"); err != nil || !bytes.Equal(got, []byte{2, 0, 1, 2, 3}) {
 		t.Errorf("ReadAttachment = %v, %v", got, err)
 	}
-	if !a.HasFile(IdentityFile) || a.HasFile("nope") {
+	if !a.HasFile("identity.json") || a.HasFile("nope") {
 		t.Error("HasFile is wrong")
 	}
 
@@ -176,7 +176,7 @@ func TestDetectsCorruption(t *testing.T) {
 	if _, err := a.ReadFile(SyncFile); err == nil {
 		t.Error("ReadFile returned corrupted data")
 	}
-	if _, err := a.ReadFile(IdentityFile); err != nil {
+	if _, err := a.ReadFile("identity.json"); err != nil {
 		t.Errorf("intact file rejected: %v", err)
 	}
 }

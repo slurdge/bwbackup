@@ -195,15 +195,21 @@ func TestBackup(t *testing.T) {
 	if got, err := a.ReadAttachment("c1", "a1"); err != nil || string(got) != blobContent {
 		t.Errorf("attachment = %q, %v", got, err)
 	}
-	identity, _ := a.ReadFile(bwarchive.IdentityFile)
-	for _, secret := range []string{"access_token", "refresh_token", "TwoFactorToken", testToken, "REFRESH-TOKEN-VALUE", "REMEMBER-2FA-VALUE"} {
-		if strings.Contains(string(identity), secret) {
-			t.Errorf("identity.json contains %q", secret)
+	manifest, _ := json.Marshal(m)
+	contents := map[string][]byte{bwarchive.ManifestFile: manifest}
+	for _, file := range m.Files {
+		if contents[file.Path], err = a.ReadFile(file.Path); err != nil {
+			t.Fatal(err)
 		}
 	}
-	for _, kept := range []string{`"Key"`, `"PrivateKey"`, `"KdfMemory"`, `"UserDecryptionOptions"`} {
-		if !strings.Contains(string(identity), kept) {
-			t.Errorf("identity.json lacks %s", kept)
+	if len(m.Files) != 2 { // sync.json and one attachment
+		t.Errorf("archive files = %+v", m.Files)
+	}
+	for name, data := range contents {
+		for _, secret := range []string{testToken, "REFRESH-TOKEN-VALUE", "REMEMBER-2FA-VALUE", testSecret} {
+			if strings.Contains(string(data), secret) {
+				t.Errorf("%s contains %q", name, secret)
+			}
 		}
 	}
 }

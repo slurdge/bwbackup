@@ -80,11 +80,6 @@ func (c *Client) Backup(ctx context.Context, s *Session, opts BackupOptions) (*B
 	}
 	defer w.Abort() // no-op after a successful Commit
 
-	if len(s.Identity) > 0 {
-		if err := w.AddFile(bwarchive.IdentityFile, s.Identity); err != nil {
-			return nil, err
-		}
-	}
 	if err := w.AddFile(bwarchive.SyncFile, v.SyncJSON); err != nil {
 		return nil, err
 	}

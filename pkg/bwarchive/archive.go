@@ -6,7 +6,6 @@
 // Layout:
 //
 //	manifest.json                               Manifest (written last)
-//	identity.json                               login response, tokens removed
 //	sync.json                                   verbatim /api/sync response
 //	attachments/<cipherID>/<attachmentID>.bin   encrypted attachment bytes
 package bwarchive
@@ -44,7 +43,6 @@ const (
 // Well-known file names inside an archive.
 const (
 	ManifestFile = "manifest.json"
-	IdentityFile = "identity.json"
 	SyncFile     = "sync.json"
 )
 

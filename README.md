@@ -51,8 +51,6 @@ on this machine (`localhost`, `127.0.0.1`, `::1`).
 A `.bwbak.zip` file is a zip archive holding:
 
 - `sync.json`: the vault exactly as the server returned it, still encrypted;
-- `identity.json`: the encrypted account keys and key-derivation settings,
-  from the login response (access and refresh tokens are never saved);
 - `attachments/`: the attachments, still encrypted;
 - `manifest.json`: account, server, key-derivation settings, counts, and a
   SHA-256 of every file.
