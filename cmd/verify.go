@@ -23,8 +23,9 @@ shown, never names or content.
 The master password is asked for in the terminal; it is never read from
 anywhere else.
 
-Exit code 2 means some items or attachments could not be decrypted or are
-missing from the archive; 1 means the archive could not be read or the
+Exit code 2 means some items or attachments could not be decrypted, hold
+values that should be encrypted and are not, have URIs that do not match their
+checksum, or are missing from the archive; 1 means the archive could not be read or the
 password is wrong.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {

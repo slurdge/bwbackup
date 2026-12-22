@@ -99,6 +99,10 @@ type IconReport struct {
 	Fetched int     // hosts with an icon
 	None    int     // hosts without one
 	Failed  []error // hosts that could not be asked: asked again next run
+
+	// Unverified counts the items whose host was not asked for because their
+	// URI lacks a valid checksum. Their entries keep the icon they have.
+	Unverified int
 }
 
 // Mirror makes the database mirror the vault, in the database's root group or
@@ -162,7 +166,7 @@ type mirror struct {
 	icons      func(hosts []string) map[string]favicon.Result
 	refresh    IconRefresh
 	serverHost string
-	hosts      map[string]string // item ID → the host of its icon, for the items mirrored
+	hosts      map[string]string // item ID → the host of its icon, for the items mirrored whose URI is verified
 	created    map[string]bool   // item ID → its entry was created in this run
 
 	sums  map[int]string // binary ID → SHA-256 of its content; nil until needed
@@ -387,7 +391,11 @@ func (m *mirror) applyEntries() error {
 			continue
 		}
 		group, recycle := m.placement(it)
-		m.hosts[it.ID] = iconHost(it)
+		if host, verified := iconHost(it); verified {
+			m.hosts[it.ID] = host
+		} else {
+			m.report.Icons.Unverified++
+		}
 		loc, ok := index[it.ID]
 		if err := m.loadFiles(it, &want, loc.entry); err != nil {
 			return err

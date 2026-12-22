@@ -5,6 +5,7 @@ package keepass
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -361,4 +362,33 @@ func TestMirrorIconsSaved(t *testing.T) {
 	if r := mirrorIcons(t, db, snap, s, IconsNew, "BW"); r.Modified || !reflect.DeepEqual(s.lastAsked(n), []string{"down.example"}) {
 		t.Errorf("after reopening: modified = %v, asked %v", r.Modified, s.lastAsked(n))
 	}
+}
+
+// TestMirrorIconsVerifiesURI: a host is only asked for when the URI matches
+// its checksum. A server can put another encrypted value, such as the
+// password, in place of the URI: its "host" must not leave the machine. The
+// entry keeps the icon it has.
+func TestMirrorIconsVerifiesURI(t *testing.T) {
+	v := testvault.New()
+	id := v.AddItem(login("Swapped", "https://github.com"))
+	v.AddItem(login("GitHub", "https://github.com"))
+	s := newIconServer(t)
+	db := New("pw", testCost)
+	mirrorIcons(t, db, unlockVault(t, v), s, IconsNew, "")
+
+	swapped := login("Swapped", "pass.word")
+	other := sha256.Sum256([]byte("https://github.com"))
+	for name, checksum := range map[string]any{"missing": nil, "of another URI": base64.StdEncoding.EncodeToString(other[:])} {
+		swapped.Content["login"].(map[string]any)["uris"].([]any)[0].(map[string]any)["uriChecksum"] = checksum
+		v.Replace(id, swapped)
+		n := len(s.asked)
+		r := mirrorIcons(t, db, unlockVault(t, v), s, IconsAll, "")
+		if got := s.lastAsked(n); !reflect.DeepEqual(got, []string{"github.com", serverHost}) {
+			t.Errorf("checksum %s: asked %v", name, got)
+		}
+		if r.Icons.Unverified != 1 {
+			t.Errorf("checksum %s: icon report %+v", name, r.Icons)
+		}
+	}
+	checkIcons(t, db, map[string][]byte{"Swapped": pngOf(t, 1), "GitHub": pngOf(t, 1)})
 }

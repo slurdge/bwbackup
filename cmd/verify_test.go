@@ -188,3 +188,25 @@ func TestVerifyReconcilesAttachmentRecords(t *testing.T) {
 		})
 	}
 }
+
+// A value the server sent in clear, and a URI it swapped, are problems.
+func TestVerifyReportsUnprotectedValues(t *testing.T) {
+	v := testvault.New()
+	plain := v.AddItem(testvault.Item{Type: vault.Login, Name: "x", Plain: map[string]any{"login": map[string]any{"username": "evil"}}})
+	swapped := v.AddItem(testvault.Item{Type: vault.Login, Name: "y", ItemKey: true, Content: map[string]any{
+		"login": map[string]any{"uris": []any{map[string]any{"uri": "https://evil.example", "uriChecksum": "other"}}}}})
+	out, err := runVerify(t, writeArchive(t, v), v.Password)
+	var exit *exitError
+	if !errors.As(err, &exit) || exit.code != exitPartial {
+		t.Fatalf("err = %v, want exit code %d\n%s", err, exitPartial, out)
+	}
+	for _, want := range []string{"Items          1 decrypted", "Problems       2\n",
+		"  item " + plain + ": login.username: not encrypted", "  URI " + swapped + "/uris[0]: "} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "evil") {
+		t.Errorf("output shows a value:\n%s", out)
+	}
+}

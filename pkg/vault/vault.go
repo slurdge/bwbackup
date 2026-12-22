@@ -111,12 +111,13 @@ const (
 	FailedOrganization = "organization"
 	FailedCollection   = "collection"
 	FailedAttachment   = "attachment"
+	FailedURI          = "URI" // left out of its item, which is otherwise whole
 )
 
 // Failure is something that could not be decrypted. Reason never contains
 // decrypted content.
 type Failure struct {
 	Kind   string
-	ID     string // for an attachment: <item ID>/<attachment ID>
+	ID     string // for an attachment: <item ID>/<attachment ID>; for a URI: <item ID>/uris[<index>]
 	Reason string
 }

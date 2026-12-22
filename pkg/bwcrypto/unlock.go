@@ -268,14 +268,19 @@ func (u *unlocker) item(raw json.RawMessage) (vault.Item, error) {
 		key = k
 	}
 
-	var tree any
+	var tree map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber() // keep numbers exactly as sent
 	if err := dec.Decode(&tree); err != nil {
 		return failed, err
 	}
-	if err := decryptTree(tree, key, ""); err != nil {
+	if _, err := decryptTree(tree, key, "", ""); err != nil {
 		return failed, err
+	}
+	if h.Key != "" { // as Bitwarden's clients do: older items may lack checksums
+		for _, uri := range dropUnverifiedURIs(tree) {
+			u.fail(vault.FailedURI, h.ID+"/"+uri, "left out: it does not match its checksum, or has none")
+		}
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -332,52 +337,81 @@ func sealed(data json.RawMessage) bool {
 	return ok
 }
 
-// decryptTree replaces, in place, every encrypted text value in v by its
-// plaintext. Values that do not parse as a symmetric EncString are plain
-// (IDs, dates, "1.5 MB"). Keys (the item's "key" and each attachment's) are
-// left encrypted: they are not text. path names the value in errors.
-func decryptTree(v any, k SymmetricKey, path string) error {
+// plainFields are the fields the server sends in clear, by their place in the
+// item (see decryptTree). They are never decrypted: an item's ID, for one, is
+// sent back to the server to download its attachments, so decrypting it would
+// let the server read any value it puts there. "data" repeats the item.
+var plainFields = map[string]bool{
+	".id": true, ".object": true, ".organizationid": true, ".folderid": true, ".collectionids": true, ".sharedfolderids": true,
+	".creationdate": true, ".revisiondate": true, ".deleteddate": true, ".archiveddate": true, ".data": true, ".partialdata": true,
+	".attachments.id": true, ".attachments.object": true, ".attachments.url": true, ".attachments.size": true, ".attachments.sizename": true,
+	".login.passwordrevisiondate": true, ".login.fido2credentials.creationdate": true,
+}
+
+func isPlain(at string) bool {
+	// Old Vaultwarden versions repeat the history inside the type object.
+	return plainFields[at] || strings.HasSuffix(at, ".passwordhistory.lastuseddate")
+}
+
+// mustBeEncrypted reports whether a text value that is not in plainFields can
+// only come from the server altering the item. At the top level, only the name
+// and notes are content: other fields are the server's own, and new ones must
+// not make every item fail.
+func mustBeEncrypted(at string) bool {
+	return strings.LastIndexByte(at, '.') > 0 || at == ".name" || at == ".notes"
+}
+
+// decryptTree returns v, an item or a part of it, with every encrypted text
+// value replaced, in place, by its plaintext. A text value in clear where
+// clients encrypt it is an error: the server, which cannot encrypt, could
+// otherwise choose it. Keys (the item's "key" and each attachment's) are left
+// encrypted: they are not text. path names the value in errors; at is its place
+// for plainFields: lowercase names, without list indexes.
+func decryptTree(v any, k SymmetricKey, path, at string) (any, error) {
+	if isPlain(at) {
+		return v, nil
+	}
+	var err error
 	switch x := v.(type) {
+	case string:
+		plain, err := decryptValue(x, k, at)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		return plain, nil
 	case map[string]any:
+		seen := map[string]bool{}
 		for name, child := range x {
-			if strings.EqualFold(name, "key") && holdsKey(path) {
+			lower := strings.ToLower(name)
+			if seen[lower] { // which one counts would depend on the reader
+				return nil, fmt.Errorf("%s: sent more than once", joinPath(path, name))
+			}
+			seen[lower] = true
+			if lower == "key" && (at == "" || at == ".attachments") {
 				continue
 			}
-			if s, ok := child.(string); ok {
-				plain, err := decryptValue(s, k)
-				if err != nil {
-					return fmt.Errorf("%s: %w", joinPath(path, name), err)
-				}
-				x[name] = plain
-				continue
-			}
-			if err := decryptTree(child, k, joinPath(path, name)); err != nil {
-				return err
+			// A "." in a name must not pass for a level.
+			if x[name], err = decryptTree(child, k, joinPath(path, name), at+"."+strings.ReplaceAll(lower, ".", "?")); err != nil {
+				return nil, err
 			}
 		}
 	case []any:
 		for i, child := range x {
-			p := fmt.Sprintf("%s[%d]", path, i)
-			if s, ok := child.(string); ok {
-				plain, err := decryptValue(s, k)
-				if err != nil {
-					return fmt.Errorf("%s: %w", p, err)
-				}
-				x[i] = plain
-				continue
-			}
-			if err := decryptTree(child, k, p); err != nil {
-				return err
+			if x[i], err = decryptTree(child, k, fmt.Sprintf("%s[%d]", path, i), at); err != nil {
+				return nil, err
 			}
 		}
 	}
-	return nil
+	return v, nil
 }
 
-func decryptValue(s string, k SymmetricKey) (string, error) {
+func decryptValue(s string, k SymmetricKey, at string) (string, error) {
 	e, err := ParseEncString(s)
 	if err != nil || (e.Type != AesCbc256_B64 && e.Type != AesCbc256_HmacSha256_B64 && e.Type != Cose_Encrypt0_B64) {
-		return s, nil // a plain value
+		if s != "" && mustBeEncrypted(at) {
+			return "", errors.New("not encrypted, or not in a known format")
+		}
+		return s, nil
 	}
 	plain, err := e.Decrypt(k)
 	if err == nil {
@@ -386,11 +420,50 @@ func decryptValue(s string, k SymmetricKey) (string, error) {
 	return string(plain), err
 }
 
-// holdsKey reports whether the object at path has a "key" that is a key: the
-// item itself, or one of its attachments.
-func holdsKey(path string) bool {
-	p := strings.ToLower(path)
-	return p == "" || (strings.HasPrefix(p, "attachments[") && strings.HasSuffix(p, "]") && !strings.Contains(p, "."))
+// dropUnverifiedURIs removes from a decrypted item the login URIs that do not
+// match their checksum, and returns where they were. The checksum is encrypted
+// like the URI, so a server that puts another encrypted value in place of a URI
+// cannot make one. The legacy "uri", which has none, is removed too, and
+// returned unless it repeats one of the list.
+func dropUnverifiedURIs(item map[string]any) []string {
+	login, _ := get(item, "login").(map[string]any)
+	list, _ := get(login, "uris").([]any)
+	var dropped []string
+	legacy := get(login, "uri")
+	repeats := legacy == nil || legacy == ""
+	kept := []any{}
+	for i, v := range list {
+		u, _ := v.(map[string]any)
+		uri, _ := get(u, "uri").(string)
+		checksum, _ := get(u, "uriChecksum").(string)
+		repeats = repeats || legacy == uri
+		if uri != "" && !vault.ValidURIChecksum(uri, checksum) {
+			dropped = append(dropped, fmt.Sprintf("uris[%d]", i))
+			continue
+		}
+		kept = append(kept, v)
+	}
+	for name := range login {
+		switch {
+		case strings.EqualFold(name, "uri"):
+			delete(login, name)
+		case strings.EqualFold(name, "uris") && len(dropped) > 0:
+			login[name] = kept
+		}
+	}
+	if !repeats {
+		dropped = append(dropped, "uri")
+	}
+	return dropped
+}
+
+// get returns the value of a field whose name starts with a lowercase letter,
+// or an uppercase one as old Vaultwarden versions send it.
+func get(obj map[string]any, name string) any {
+	if v, ok := obj[name]; ok {
+		return v
+	}
+	return obj[strings.ToUpper(name[:1])+name[1:]]
 }
 
 func joinPath(path, name string) string {

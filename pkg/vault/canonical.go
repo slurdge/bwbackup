@@ -2,6 +2,8 @@ package vault
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"reflect"
 	"unicode"
@@ -83,12 +85,19 @@ func (it Item) Canonical() (map[string]any, error) {
 		}
 		for _, u := range uris {
 			if u, ok := u.(map[string]any); ok {
-				delete(u, "uriChecksum") // derived from the URI
+				delete(u, "uriChecksum") // derived from the URI (see ValidURIChecksum)
 			}
 		}
 	}
 	dropEmpty(c)
 	return c, nil
+}
+
+// ValidURIChecksum reports whether checksum, as Bitwarden's clients store it
+// encrypted next to a login's URI, is that of uri.
+func ValidURIChecksum(uri, checksum string) bool {
+	sum := sha256.Sum256([]byte(uri))
+	return checksum == base64.StdEncoding.EncodeToString(sum[:])
 }
 
 func lowerKeys(v any) any {

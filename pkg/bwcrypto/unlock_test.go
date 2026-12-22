@@ -282,3 +282,166 @@ func TestUnlockRejectsIncompleteItems(t *testing.T) {
 		t.Errorf("collection IDs = %v, want the shared folder IDs", it.CollectionIDs)
 	}
 }
+
+// A server that wants the vault's secrets can send anything. It cannot make
+// encrypted values, but it can send plain ones in their place, and move
+// encrypted ones around.
+
+// hostile adds an item, alters it as the server could, and unlocks the vault.
+func hostile(t *testing.T, it testvault.Item, alter func(c map[string]any)) (*vault.Snapshot, string) {
+	t.Helper()
+	v := testvault.New()
+	id := v.AddItem(it)
+	return unlock(t, v, edit(t, v.SyncJSON(), func(s map[string]any) { alter(cipherByID(s, id)) })), id
+}
+
+func bankItem(itemKey bool) testvault.Item {
+	return testvault.Item{Type: vault.Login, Name: "Bank", ItemKey: itemKey, Content: map[string]any{
+		"login": map[string]any{"username": "me", "password": "pass.word", "passwordRevisionDate": "2025-01-01T00:00:00Z",
+			"uris":             []any{map[string]any{"uri": "https://bank.example", "match": nil}, map[string]any{"uri": "https://two.example", "match": nil}},
+			"fido2Credentials": []any{map[string]any{"keyValue": "k", "creationDate": "2025-01-01T00:00:00Z"}}},
+		"fields":          []any{map[string]any{"name": "PIN", "value": "1234", "type": 1}},
+		"passwordHistory": []any{map[string]any{"password": "older", "lastUsedDate": "2025-01-01T00:00:00Z"}},
+	}, Attachments: []testvault.Attachment{{FileName: "a.txt", Content: []byte("a")}}}
+}
+
+func TestUnlockRejectsPlainValues(t *testing.T) {
+	at := func(v any, path ...any) map[string]any {
+		for _, p := range path {
+			if i, ok := p.(int); ok {
+				v = v.([]any)[i]
+			} else {
+				v = v.(map[string]any)[p.(string)]
+			}
+		}
+		return v.(map[string]any)
+	}
+	for path, alter := range map[string]func(c map[string]any){
+		"name":                               func(c map[string]any) { c["name"] = "evil" },
+		"notes":                              func(c map[string]any) { c["notes"] = "evil" },
+		"login.username":                     func(c map[string]any) { at(c, "login")["username"] = "evil" },
+		"login.uris[0].uri":                  func(c map[string]any) { at(c, "login", "uris", 0)["uri"] = "https://evil.example" },
+		"login.uris[0].uriChecksum":          func(c map[string]any) { at(c, "login", "uris", 0)["uriChecksum"] = "evil" },
+		"login.uri":                          func(c map[string]any) { at(c, "login")["uri"] = "https://evil.example" },
+		"fields[0].value":                    func(c map[string]any) { at(c, "fields", 0)["value"] = "evil" },
+		"passwordHistory[0].password":        func(c map[string]any) { at(c, "passwordHistory", 0)["password"] = "evil" },
+		"attachments[0].fileName":            func(c map[string]any) { at(c, "attachments", 0)["fileName"] = "evil" },
+		"card.brand":                         func(c map[string]any) { c["card"] = map[string]any{"brand": "evil"} },
+		"hologram.x":                         func(c map[string]any) { c["hologram"] = map[string]any{"x": "evil"} },
+		"login.key":                          func(c map[string]any) { at(c, "login")["key"] = "evil" },
+		"login.passwordHistory.lastUsedDate": func(c map[string]any) { at(c, "login")["passwordHistory.lastUsedDate"] = "evil" },
+	} {
+		snap, id := hostile(t, bankItem(false), alter)
+		if len(snap.Items) != 0 || len(snap.Failed) != 1 || snap.Failed[0].ID != id || !strings.HasPrefix(snap.Failed[0].Reason, path+": not encrypted") {
+			t.Errorf("%s: %d items, failures %+v", path, len(snap.Items), snap.Failed)
+		}
+		if len(snap.Failed) > 0 && strings.Contains(snap.Failed[0].Reason, "evil") {
+			t.Errorf("%s: the reason shows the value", path)
+		}
+	}
+}
+
+// What the server says in clear about an item is not content: new fields of
+// that kind must not make every item fail.
+func TestUnlockAcceptsServerFields(t *testing.T) {
+	snap, id := hostile(t, bankItem(true), func(c map[string]any) {
+		c["leasedUntilDate"], c["tags"], c["notes"] = "2027-01-01T00:00:00Z", []any{"x"}, ""
+		c["data"] = map[string]any{"passwordRevisionDate": "2025-01-01T00:00:00Z", "uri": nil} // old Vaultwarden
+	})
+	if it := item(t, snap, id); len(snap.Failed) != 0 || field(t, it, "login.password") != "pass.word" || field(t, it, "leasedUntilDate") != "2027-01-01T00:00:00Z" {
+		t.Errorf("failures %+v, item %s", snap.Failed, it.Data)
+	}
+}
+
+// The item's ID is part of the attachments' download address: an encrypted
+// value sent as the ID must not come back to the server decrypted.
+func TestUnlockNeverDecryptsIDs(t *testing.T) {
+	v := testvault.New()
+	v.AddItem(bankItem(false))
+	snap := unlock(t, v, edit(t, v.SyncJSON(), func(s map[string]any) {
+		c := s["ciphers"].([]any)[0].(map[string]any)
+		secret := c["login"].(map[string]any)["password"]
+		c["id"], c["folderId"], c["collectionIds"] = secret, secret, []any{secret}
+		c["attachments"].([]any)[0].(map[string]any)["id"] = secret
+	}))
+	if len(snap.Items) != 1 {
+		t.Fatalf("failures: %+v", snap.Failed)
+	}
+	it := snap.Items[0]
+	for what, got := range map[string]string{"ID": it.ID, "folder": it.FolderID, "collection": it.CollectionIDs[0],
+		"attachment": it.Attachments[0].ID, "ID in Data": field(t, it, "id").(string)} {
+		if strings.Contains(got, "pass.word") {
+			t.Errorf("%s was decrypted: %q", what, got)
+		}
+	}
+}
+
+func TestUnlockRejectsRepeatedFields(t *testing.T) {
+	snap, _ := hostile(t, bankItem(true), func(c map[string]any) {
+		l := c["login"].(map[string]any)
+		u := l["uris"].([]any)[0].(map[string]any)
+		u["Uri"] = l["password"]
+	})
+	if len(snap.Items) != 0 || len(snap.Failed) != 1 || !strings.Contains(snap.Failed[0].Reason, "more than once") {
+		t.Errorf("%d items, failures %+v", len(snap.Items), snap.Failed)
+	}
+}
+
+// As in Bitwarden's clients, a URI must match its checksum when the item has
+// its own key; older items have no checksum to rely on.
+func TestUnlockChecksURIs(t *testing.T) {
+	swap := func(c map[string]any) {
+		l := c["login"].(map[string]any)
+		l["uris"].([]any)[0].(map[string]any)["uri"] = l["password"]
+		l["uri"] = l["password"] // Vaultwarden repeats the first URI
+	}
+	uris := func(it vault.Item) string {
+		var d struct {
+			Login struct {
+				URI  string `json:"uri"`
+				URIs []struct {
+					URI string `json:"uri"`
+				} `json:"uris"`
+			} `json:"login"`
+		}
+		if err := json.Unmarshal(it.Data, &d); err != nil {
+			t.Fatal(err)
+		}
+		out := d.Login.URI
+		for _, u := range d.Login.URIs {
+			out += "|" + u.URI
+		}
+		return out
+	}
+
+	snap, id := hostile(t, bankItem(true), swap)
+	if got := uris(item(t, snap, id)); got != "|https://two.example" {
+		t.Errorf("swapped URI, own key: URIs %q", got)
+	}
+	if len(snap.Failed) != 1 || snap.Failed[0].Kind != vault.FailedURI || snap.Failed[0].ID != id+"/uris[0]" || strings.Contains(snap.Failed[0].Reason, "pass.word") {
+		t.Errorf("failures %+v", snap.Failed)
+	}
+
+	snap, id = hostile(t, bankItem(true), func(c map[string]any) {
+		delete(c["login"].(map[string]any)["uris"].([]any)[1].(map[string]any), "uriChecksum")
+	})
+	if got := uris(item(t, snap, id)); got != "|https://bank.example" || len(snap.Failed) != 1 {
+		t.Errorf("no checksum, own key: URIs %q, failures %+v", got, snap.Failed)
+	}
+
+	// Only the legacy "uri": it has no checksum.
+	snap, id = hostile(t, bankItem(true), func(c map[string]any) {
+		l := c["login"].(map[string]any)
+		l["uri"], l["uris"] = l["password"], nil
+	})
+	if got := uris(item(t, snap, id)); got != "" || len(snap.Failed) != 1 || snap.Failed[0].ID != id+"/uri" {
+		t.Errorf("legacy URI, own key: URIs %q, failures %+v", got, snap.Failed)
+	}
+
+	snap, id = hostile(t, bankItem(false), func(c map[string]any) {
+		delete(c["login"].(map[string]any)["uris"].([]any)[1].(map[string]any), "uriChecksum")
+	})
+	if got := uris(item(t, snap, id)); got != "|https://bank.example|https://two.example" || len(snap.Failed) != 0 {
+		t.Errorf("no own key: URIs %q, failures %+v", got, snap.Failed)
+	}
+}

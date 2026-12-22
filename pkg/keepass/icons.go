@@ -3,6 +3,7 @@ package keepass
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -39,23 +40,25 @@ func iconUUID(png []byte) kp.UUID {
 }
 
 // iconHost returns the host whose icon Bitwarden shows for an item, "" for
-// none: login items only, from their first URI.
-func iconHost(it vault.Item) string {
-	if it.Type != vault.Login {
-		return ""
+// none: login items only, from their first URI. verified is false when the URI
+// does not match its checksum: the host must then not be sent anywhere, since
+// the server may have put another value, such as the password, in its place.
+// Bitwarden's clients only check this for items that have their own key.
+func iconHost(it vault.Item) (host string, verified bool) {
+	var d struct {
+		Login struct {
+			URIs []struct {
+				URI      string `json:"uri"`
+				Checksum string `json:"uriChecksum"`
+			} `json:"uris"`
+		} `json:"login"`
 	}
-	tree, err := it.Canonical()
-	if err != nil {
-		return ""
+	if it.Type != vault.Login || json.Unmarshal(it.Data, &d) != nil || len(d.Login.URIs) == 0 {
+		return "", true
 	}
-	login, _ := tree["login"].(map[string]any)
-	uris, _ := login["uris"].([]any)
-	if len(uris) == 0 {
-		return ""
-	}
-	first, _ := uris[0].(map[string]any)
-	uri, _ := first["uri"].(string)
-	return favicon.Host(uri)
+	first := d.Login.URIs[0]
+	host = favicon.Host(first.URI)
+	return host, host == "" || vault.ValidURIChecksum(first.URI, first.Checksum)
 }
 
 // iconTarget is an entry whose icon bwbackup manages.

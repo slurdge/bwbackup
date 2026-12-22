@@ -17,6 +17,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -57,8 +58,9 @@ type Item struct {
 	Archived       bool
 	Favorite       bool
 
-	// Content is the rest of the item, merged into it with every string
-	// encrypted, e.g. {"login": {"username": "me", "uris": [{"uri": "https://x", "match": nil}]}}.
+	// Content is the rest of the item, merged into it with every string but
+	// dates encrypted, e.g. {"login": {"username": "me", "uris": [{"uri": "https://x", "match": nil}]}}.
+	// A URI gets its checksum, unless it has a "uriChecksum" (nil for none).
 	Content map[string]any
 	// Plain is merged into the item as is, unencrypted.
 	Plain       map[string]any
@@ -340,7 +342,12 @@ func encrypt(plain, key []byte) (iv, data, mac []byte) {
 	return iv, data, m.Sum(nil)
 }
 
-// encryptTree encrypts every string in v; numbers, booleans and nulls stay.
+// plainDates are the dates inside an item's content, which clients leave in
+// clear.
+var plainDates = []string{"passwordRevisionDate", "lastUsedDate", "creationDate"}
+
+// encryptTree encrypts every string in v but plainDates; numbers, booleans and
+// nulls stay. It adds the checksum of URIs that have none.
 func encryptTree(v any, key []byte) any {
 	switch x := v.(type) {
 	case string:
@@ -348,7 +355,17 @@ func encryptTree(v any, key []byte) any {
 	case map[string]any:
 		out := map[string]any{}
 		for k, val := range x {
+			if slices.Contains(plainDates, k) {
+				out[k] = val
+				continue
+			}
 			out[k] = encryptTree(val, key)
+		}
+		if uri, ok := x["uri"].(string); ok {
+			if _, given := x["uriChecksum"]; !given {
+				sum := sha256.Sum256([]byte(uri))
+				out["uriChecksum"] = Encrypt([]byte(base64.StdEncoding.EncodeToString(sum[:])), key)
+			}
 		}
 		return out
 	case []any:

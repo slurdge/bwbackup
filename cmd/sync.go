@@ -62,7 +62,9 @@ in the vault, so no icon is fetched without it; the server named in an
 archive is never used for this. Each host is asked once: an icon in the file
 is kept, and so is the answer that a site has none (--fetch-missing asks
 those again, --refetch-all every host). An icon chosen in KeePass is left
-alone.
+alone. No icon is asked for a URI that does not match its checksum, which
+your Bitwarden app encrypts and stores with it: the server could have put a
+password in its place.
 
 The KeePass password is asked for; press Enter to use the master password.
 A new file is encrypted with ChaCha20 and Argon2d, at least as costly to
@@ -72,7 +74,9 @@ be KDBX 4, with Argon2d or AES-KDF. The file is replaced in place: copy it
 first to keep the previous version.
 
 Exit code 2 means the file was written but some items or attachments could
-not be decrypted or downloaded: their entries were left as they were.`,
+not be decrypted or downloaded: their entries were left as they were. It also
+means that a URI was left out of its entry, because it did not match its
+checksum.`,
 	Args: cobra.NoArgs,
 	RunE: runSync,
 }
@@ -366,13 +370,16 @@ func mirrorInto(path string, src *source, opts syncOptions, password func(newFil
 	}
 	failed := len(src.snap.Failed) + len(report.Failed)
 	for _, f := range src.snap.Failed {
-		slog.Warn("could not decrypt "+f.Kind, "id", f.ID, "reason", f.Reason)
+		slog.Warn("could not decrypt or verify "+f.Kind, "id", f.ID, "reason", f.Reason)
 	}
 	for _, f := range report.Failed {
 		slog.Warn("could not mirror attachment; its entry keeps the copy it had, if any", "id", f.ID, "reason", f.Reason)
 	}
 	if n := len(report.Icons.Failed); n > 0 {
 		slog.Warn(fmt.Sprintf("%d website icon(s) could not be fetched; they will be asked for again next run", n), "first", report.Icons.Failed[0])
+	}
+	if n := report.Icons.Unverified; n > 0 && opts.Icons != nil {
+		slog.Warn(fmt.Sprintf("no icon was asked for %d item(s): their URI does not match its checksum, or has none (older items). Saving the item in Bitwarden adds it", n))
 	}
 	if report.MissingFiles > 0 {
 		slog.Info(fmt.Sprintf("%d attachment(s) are not in the archive (backed up with --no-attachments); their entries keep the copy they had, if any", report.MissingFiles))
@@ -406,7 +413,7 @@ func mirrorInto(path string, src *source, opts syncOptions, password func(newFil
 		fmt.Fprintf(w, "  %d website icon(s) fetched, %d website(s) without one\n", ic.Fetched, ic.None)
 	}
 	if failed > 0 {
-		return &exitError{code: exitPartial, err: fmt.Errorf("%d item(s), folder(s), shared folder(s), shared vault(s) or attachment(s) could not be mirrored; see the warnings above", failed)}
+		return &exitError{code: exitPartial, err: fmt.Errorf("%d item(s), folder(s), shared folder(s), shared vault(s), URI(s) or attachment(s) could not be mirrored; see the warnings above", failed)}
 	}
 	return nil
 }
