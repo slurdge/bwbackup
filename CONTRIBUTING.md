@@ -60,7 +60,7 @@ Ready to contribute? Here's how to set up `bwbackup` for local development.
 
 4. When you're done making changes, check that your changes pass the tests::
 ```bash
-    $ make test
+    $ go vet ./... && go test ./...
 ```
 6. Commit your changes and push your branch to GitHub::
 ```bash

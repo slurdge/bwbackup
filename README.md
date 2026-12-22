@@ -9,6 +9,42 @@ self-hosted Bitwarden server), and mirror it into a KeePass database.
 | `verify` | Check that an archive decrypts with the master password         | ready   |
 | `sync`   | Mirror the vault into a KeePass (`.kdbx`) file                  | ready   |
 
+## Installing
+
+**Binaries.** The [releases page](https://github.com/slurdge/bwbackup/releases)
+has archives for Linux, macOS, Windows, FreeBSD, OpenBSD and NetBSD, and `.deb`,
+`.rpm` and `.apk` packages for Linux (`apt install ./FILE.deb`,
+`dnf install ./FILE.rpm`, `apk add --allow-untrusted FILE.apk`: the packages
+themselves are not signed, see below to check them). macOS blocks the downloaded program, which
+is not signed with an Apple certificate, until you allow it with
+`xattr -d com.apple.quarantine bwbackup`.
+
+**Go.** `go install github.com/slurdge/bwbackup@latest`
+
+**Docker.** The image is `ghcr.io/slurdge/bwbackup`, for amd64, arm64 and
+arm/v7. It writes to `/backups`, and keeps its device identifier in `/config`:
+keep both in volumes, or Bitwarden sees a new device on every run.
+
+```console
+$ docker run --rm -v bwbackup-config:/config -v bwbackup-data:/backups \
+    -e BWBACKUP_SERVER=eu -e BWBACKUP_CLIENT_ID -e BWBACKUP_CLIENT_SECRET \
+    ghcr.io/slurdge/bwbackup backup
+```
+
+`verify` and `sync` ask for the master password, so they need a terminal:
+`docker run --rm -it ...`. The program runs as user 65532. To write to a
+directory of yours instead of a volume, run it as yourself, with
+`--user "$(id -u):$(id -g)"`, and give it directories you own for both paths.
+
+**Checking a download.** Every archive, package and image is attested: GitHub
+certifies that it was built from this repository. With the
+[GitHub CLI](https://cli.github.com):
+
+```console
+$ gh attestation verify bwbackup_0.1.0_linux_amd64.tar.gz --repo slurdge/bwbackup
+$ gh attestation verify oci://ghcr.io/slurdge/bwbackup:0.1.0 --repo slurdge/bwbackup
+```
+
 ## Encrypted backups
 
 ```console
@@ -224,17 +260,31 @@ they were).
 Requires Go 1.26 or later.
 
 ```console
-$ make build
+$ go build -o bin/
 $ ./bin/bwbackup --help
 ```
 
 ### Testing
 
 ```console
-$ make test
+$ go test ./...
 ```
 
 Tests can also check a real archive, which never goes in the repository:
 set `BWBACKUP_TEST_ARCHIVE` to its path and `BWBACKUP_TEST_PASSWORD` to its
 master password (`bwbackup` itself never reads a password from anywhere but
 the terminal).
+
+The server hides newer item types from clients that announce an old version, so
+CI compares the version bwbackup announces with the minimums in Bitwarden's
+source code. To run that check, which needs the network:
+
+```console
+$ BWBACKUP_TEST_UPSTREAM=1 go test -v -run ClientVersionUpstream ./pkg/bwclient
+```
+
+### Releasing
+
+Push a tag such as `v0.1.0`, or `v0.2.0-rc.1` for a pre-release. The version
+number comes from the tag. The tests and checks run first, and nothing is
+published if one fails.

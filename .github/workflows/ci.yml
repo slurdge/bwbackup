@@ -1,0 +1,156 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  schedule:
+    - cron: "17 5 * * 1" # new vulnerabilities and Bitwarden versions, without a commit
+  workflow_dispatch:
+  workflow_call: # release.yml requires all of this to pass
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }}, Go ${{ matrix.go }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+          - windows-latest
+          - windows-11-arm
+          - macos-latest
+          - macos-15-intel
+        go: [stable]
+        include:
+          - os: ubuntu-latest
+            go: 1.26.x # the oldest version go.mod allows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          check-latest: true
+      - run: go vet ./...
+      - run: go test ./...
+
+  test-extra:
+    name: Test (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: race detector
+            goarch: amd64
+            flags: -race
+          - name: 32-bit
+            goarch: "386"
+            flags: ""
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+      - run: go test $FLAGS ./...
+        env:
+          GOARCH: ${{ matrix.goarch }}
+          FLAGS: ${{ matrix.flags }}
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+      - name: gofmt
+        run: |
+          gofmt -d .
+          test -z "$(gofmt -l .)"
+      - run: go mod tidy -diff
+      - run: go tool -modfile=tools/go.mod staticcheck ./...
+      - name: zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+
+  vuln:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+      - run: go tool -modfile=tools/go.mod govulncheck ./...
+
+  client-version:
+    name: Bitwarden client version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+      # The grep fails the job if the test was skipped or renamed.
+      - name: Compare clientVersion with Bitwarden's minimum versions
+        shell: bash # with pipefail
+        run: |
+          go test -count=1 -v -run '^TestClientVersionUpstream$' ./pkg/bwclient | tee "$RUNNER_TEMP/out.txt"
+          grep -q '^--- PASS: TestClientVersionUpstream' "$RUNNER_TEMP/out.txt"
+        env:
+          BWBACKUP_TEST_UPSTREAM: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+
+  snapshot:
+    name: Build every package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # GoReleaser reads the tags
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false # as in release.yml
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.6
+          args: release --snapshot --clean
+      - name: Run the binary, the package and the image
+        run: |
+          version=$(jq -r .version dist/metadata.json)
+          sudo dpkg -i dist/*_linux_amd64.deb
+          bwbackup version | tee /dev/stderr | grep -Fx "Version: $version"
+          docker run --rm "ghcr.io/slurdge/bwbackup:$version-amd64" version | tee /dev/stderr | grep -Fx "Version: $version"

@@ -336,7 +336,8 @@ func TestNormalizeRejectsHugeDeclaredSize(t *testing.T) {
 	ico = append(ico, p...)
 
 	for name, data := range map[string][]byte{"PNG": p, "PNG in ICO": ico} {
-		if _, err := Normalize(data); err == nil || !strings.Contains(err.Error(), "too large") {
+		// On 32-bit platforms, image/png itself refuses such dimensions.
+		if _, err := Normalize(data); err == nil || !strings.Contains(err.Error(), "too large") && !strings.Contains(err.Error(), "dimension overflow") {
 			t.Errorf("%s: Normalize = %v, want too large", name, err)
 		}
 	}

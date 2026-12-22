@@ -1,0 +1,100 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+#
+# Run by .github/workflows/release.yml for a v* tag. To try it locally, without
+# publishing anything: goreleaser release --snapshot --clean
+version: 2
+
+project_name: bwbackup
+
+builds:
+  - env: [CGO_ENABLED=0]
+    # The same commit always gives the same binaries.
+    flags: [-trimpath]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - -s -w -X github.com/slurdge/bwbackup/version.Version={{ .Version }}
+    targets:
+      - linux_amd64
+      - linux_arm64
+      - linux_arm_7
+      - linux_arm_6
+      - linux_386
+      - linux_riscv64
+      - linux_ppc64le
+      - linux_s390x
+      - darwin_amd64
+      - darwin_arm64
+      - windows_amd64
+      - windows_arm64
+      - windows_386
+      - freebsd_amd64
+      - freebsd_arm64
+      - openbsd_amd64
+      - netbsd_amd64
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [LICENSE, README.md]
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+
+nfpms:
+  - formats: [deb, rpm, apk]
+    homepage: https://github.com/slurdge/bwbackup
+    description: Back up a Bitwarden vault and mirror it into KeePass
+    maintainer: slurdge <slurdge@users.noreply.github.com>
+    license: MIT
+    section: utils
+    bindir: /usr/bin
+    mtime: "{{ .CommitDate }}"
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/bwbackup/copyright
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+
+checksum:
+  name_template: checksums.txt
+
+sboms:
+  - artifacts: archive
+
+dockers_v2:
+  - images: [ghcr.io/slurdge/bwbackup]
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}{{ end }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms: [linux/amd64, linux/arm64, linux/arm/v7]
+    # Labels describe each platform's image, annotations the image as a whole
+    # (ghcr.io shows the latter).
+    labels: &image
+      org.opencontainers.image.title: bwbackup
+      org.opencontainers.image.description: Back up a Bitwarden vault and mirror it into KeePass
+      org.opencontainers.image.licenses: MIT
+      org.opencontainers.image.source: https://github.com/slurdge/bwbackup
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .CommitDate }}"
+    annotations: *image
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^(chore|ci|build|test|docs)(\\(.+\\))?:", "^Merge "]
+  groups:
+    - title: New features
+      regexp: '^.*?feat(\(.+\))??!?:.+$'
+      order: 0
+    - title: Bug fixes
+      regexp: '^.*?fix(\(.+\))??!?:.+$'
+      order: 1
+    - title: Other changes
+      order: 2
+
+release:
+  prerelease: auto
