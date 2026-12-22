@@ -9,7 +9,44 @@ self-hosted Bitwarden server), and mirror it into a KeePass database.
 | `verify` | Check that an archive decrypts with the master password         | ready   |
 | `sync`   | Mirror the vault into a KeePass (`.kdbx`) file                  | ready   |
 
+bwbackup is NOT affiliated with bitwarden. The author believes that using "bw" as a shorthand
+is ok.
+
+## Security
+
+This is the most important part: bwbackup should never lessen security. Great review and care
+has been put in order not leak secrets.
+Threat model is twofold:
+- **You trust the Bitwarden server**. In this case, bwbackup does not have to protect
+against a tampered archive, the server providing the archive is under the same level
+as trust as the archiving process. Still, everything is encrypted, and redundant info
+shouldn't be exploitable.
+- **You do not trust the server and/or you are using shared collections where you do not 
+trust the collections users**. In that case, the threat would be to have a crafted archive,
+that, once decrypted and loaded into a keepass program, exflitrate information. Under this
+assumption, bwbackup tries its best to remove automation, placeholders etc. Still, it would
+require an user to blindly trust the URL field of the keepass export to have any effect.
+
+As this program targets mostly self hosters or users of the official Bitwarden servers.
+
+Other considerations:
+- The archive is protected by your **master password** and nothing else. It
+  is as sensitive as a copy of the server's database: anyone holding it can
+  try to guess the master password offline. Store it accordingly.
+- It decrypts with the master password the account had **when the backup was
+  taken**. After changing your master password, older archives still need the
+  old one.
+- The icons are not downloaded unless very explicitly requested. That way, no
+external fetch to get the icons are made. The server URL must be set explicitly (see below).
+
 ## Installing
+
+**Recommended at first.** Do not trust blindly a repository and download a binary.
+First, read the code yourself (it's quite small) and check that there is effectively no
+outside calls. Then compile it yourself (second method below) and use it.
+
+I would recommend using the binaries either with test data or after the program established
+trust. This section will be reworded after that.
 
 **Binaries.** The [releases page](https://github.com/slurdge/bwbackup/releases)
 has archives for Linux, macOS, Windows, FreeBSD, OpenBSD and NetBSD, and `.deb`,
@@ -92,15 +129,6 @@ A `.bwbak.zip` file is a zip archive holding:
   SHA-256 of every file.
 
 Nothing is decrypted while backing up.
-
-### Security
-
-- The archive is protected by your **master password** and nothing else. It
-  is as sensitive as a copy of the server's database: anyone holding it can
-  try to guess the master password offline. Store it accordingly.
-- It decrypts with the master password the account had **when the backup was
-  taken**. After changing your master password, older archives still need the
-  old one.
 
 ### Settings
 
