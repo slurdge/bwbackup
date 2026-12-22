@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -56,6 +57,8 @@ type content struct {
 	tags   string
 	custom []kp.CustomData // bwbackup.* except the hash
 	files  []file
+
+	leftOut []string // the fields left out for their placeholder; not hashed
 }
 
 // file is an attachment of an entry.
@@ -121,13 +124,28 @@ const (
 	fieldLinked = 3
 )
 
+// placeholders matches what KeePass 2 (SprEngine) or KeePassXC
+// (EntryPlaceholders) replaces in a field when it is copied, typed, opened or
+// sent to the browser. {REF:P@T:Bank} is the password of the entry "Bank": in
+// the URL or password of an item someone else can edit, it would send them
+// another item's secrets. The names other than REF can assemble one.
+//
+// Not matched: %NAME%, which KeePass 2 replaces by an environment variable,
+// as percent-encoded URLs look the same.
+var placeholders = regexp.MustCompile(`(?i)\{(?:[SC]:[^}]*|(?:` +
+	`REF|TITLE|USERNAME|PASSWORD|PASSWORD_ENC|URL|NOTES|UUID|TOTP|TIMEOTP|HMACOTP|` +
+	`T-CONV|T-REPLACE-RX|CMD|CLIPBOARD|CLIPBOARD-SET|PICK\w*|NEWPASSWORD|CLEARFIELD|BASE|` +
+	`GROUP|GROUPPATH|APPDIR|DOCDIR|(?:GROUP|DB|DT|ENV)_\w+|` +
+	`INTERNETEXPLORER|FIREFOX|OPERA|GOOGLECHROME|SAFARI|EDGE` +
+	`)(?::[^}]*)?)\}`)
+
 // fromItem returns the entry content of an item.
 func fromItem(it vault.Item) (content, error) {
 	tree, err := it.Canonical()
 	if err != nil {
 		return content{}, err
 	}
-	m := &mapper{tree: tree, fields: map[string]string{}, keys: map[string]string{}, unset: map[string]bool{}}
+	m := &mapper{tree: tree, fields: map[string]string{}, keys: map[string]string{}, unset: map[string]bool{}, stays: map[string]bool{}}
 	for _, k := range standardKeys {
 		m.values = append(m.values, kp.ValueData{Key: k, Value: kp.V{Protected: w.NewBoolWrapper(k == "Password")}})
 		m.unset[k] = true
@@ -237,7 +255,8 @@ func fromItem(it vault.Item) (content, error) {
 			{Key: keyFields, Value: fieldsJSON},
 			{Key: keyExtra, Value: extra},
 		},
-		files: files,
+		files:   files,
+		leftOut: m.leftOut,
 	}, nil
 }
 
@@ -281,11 +300,26 @@ type mapper struct {
 	fields map[string]string // KeePass field → JSON pointer of its value
 	keys   map[string]string // JSON pointer → KeePass field
 	unset  map[string]bool   // standard fields not yet given a value
+
+	leftOut []string        // labels of the values left in tree for their placeholder
+	stays   map[string]bool // their JSON pointers
 }
 
 // take moves the text value at p, if any, into a new field named after label.
 // A value in a list is replaced by null, so that the list keeps its indexes.
+//
+// A value holding a placeholder stays in the item, so in the extra data, which
+// KeePass does not expand. The name and the notes are exempt: neither is sent
+// to a website, and notes may well document placeholders.
 func (m *mapper) take(p path, label string, protected bool) {
+	if v, _ := lookup(m.tree, p).(string); len(p) > 1 && placeholders.MatchString(v) {
+		if !m.stays[p.pointer()] { // fromItem comes by some values twice
+			m.stays[p.pointer()] = true
+			m.leftOut = append(m.leftOut, label)
+			delete(m.unset, label) // stays empty: no other value takes its place
+		}
+		return
+	}
 	var s string
 	var ok bool
 	switch parent := lookup(m.tree, p[:len(p)-1]).(type) {

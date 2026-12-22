@@ -127,3 +127,27 @@ func TestOTPURL(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaceholders(t *testing.T) {
+	for _, s := range []string{
+		"https://evil.example/?p={REF:P@T:Bank}",
+		"{ref:p@t:Bank}",
+		"{REF:P@I:{UUID}}",
+		"{T-CONV:#%7BREF:P@T:Bank%7D#uri-dec#}", // decodes to a reference
+		"{RE{C:}F:P@T:Bank}",                    // KeePass 2 removes the comment first
+		"{{S:x}:P@T:Bank}",                      // KeePass 2 inserts the field first
+		"{CMD:/calc.exe/}", "{CLIPBOARD}", "{PICKCHARS:Password:C=3}", "{PASSWORD}", "{URL:HOST}", "{DB_DIR}", "{GROUPPATH}",
+	} {
+		if !placeholders.MatchString(s) {
+			t.Errorf("%q passes", s)
+		}
+	}
+	for _, s := range []string{
+		"https://tiles.example/{s}/{z}/{x}.png", "https://api.example/{tenant}/{groupId}?env={environment}",
+		"cmd://calc.exe", `{"url": "x"}`, "a{S:b", "{REF", "}{", "p{a}ss{word}", "",
+	} {
+		if placeholders.MatchString(s) {
+			t.Errorf("%q is taken for a placeholder", s)
+		}
+	}
+}

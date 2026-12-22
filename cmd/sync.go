@@ -53,6 +53,12 @@ items are tagged "Favorite" and "Archived". Attachments become the entry's
 attachments; each is downloaded (or read from the archive) only once, when
 the entry does not hold it yet.
 
+KeePass replaces placeholders such as {REF:P@T:Bank} (the password of the
+entry "Bank") when a field is copied, opened or filled in. In an item someone
+else can edit, that could send them your other passwords. So a value holding
+one is left out of its field, with a warning, and kept in the entry's
+bwbackup.extra data (custom or plugin data). Names and notes are not checked.
+
 With --download-icons-from, login entries get the website icon Bitwarden
 shows for their first URI, and the mirror's group the server's own icon, from
 the icons service named: us (icons.bitwarden.net), eu (icons.bitwarden.eu),

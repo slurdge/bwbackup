@@ -390,6 +390,10 @@ func (m *mirror) applyEntries() error {
 			m.count(Skipped, "")
 			continue
 		}
+		if len(want.leftOut) > 0 {
+			m.report.Warnings = append(m.report.Warnings, fmt.Sprintf(
+				"%q: left out %q, which KeePass would expand as a placeholder like {REF:...}; the value is in the entry's %s data", it.Name, want.leftOut, keyExtra))
+		}
 		group, recycle := m.placement(it)
 		if host, verified := iconHost(it); verified {
 			m.hosts[it.ID] = host
