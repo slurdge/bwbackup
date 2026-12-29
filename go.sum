@@ -13,8 +13,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/tobischo/argon2 v0.2.0 h1:qo701fE9AsxHUIfHlO9HxBwMgvsW+ADgddXP5GVYvaA=
 github.com/tobischo/argon2 v0.2.0/go.mod h1:CcHsOigH7ztpY+OxaaVC7F4z1RXDU51vXIu/B6gKbho=
-github.com/tobischo/gokeepasslib/v3 v3.7.1 h1:1zGDG4UaL/GMLNmFL2u+NxHnSUWyoUiLrK5R+NgcB9o=
-github.com/tobischo/gokeepasslib/v3 v3.7.1/go.mod h1:x0HfdOwNRR17H0nD239odnOWCZ8J/lP4o+A4u1FciZE=
+github.com/tobischo/gokeepasslib/v3 v3.7.2 h1:fEHhXDV2JTCyTP+VptFrmsfo9emOq7HEKHE1aWbD0oY=
+github.com/tobischo/gokeepasslib/v3 v3.7.2/go.mod h1:pxTLLauNaWTQE75F5JDf6ome+5QbVaRAZ5aomeH4JM4=
 go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=
 go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=
 go.yaml.in/yaml/v3 v3.0.5/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
